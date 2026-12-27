@@ -3,18 +3,21 @@ package dev.sharerr
 import android.content.Context
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.*
 import org.json.JSONObject
 import org.json.JSONTokener
 
-// The web chat group card uses the account's existing WebView profile. Only load the
-// two read-only JSON documents, without opening chat history or marking messages read.
-private suspend fun groupDocument(context:Context,account:Account,path:String):JSONObject? {
+// Use the selected profile and a fixed WebIM origin. Reading a card never opens chat history.
+private suspend fun groupDocument(context:Context,account:Account,path:String)=
+    withGroupDocument(context,account,path) { _,data -> data }
+
+private suspend fun <T> withGroupDocument(context:Context,account:Account,path:String,
+                                          action:suspend (WebView,JSONObject)->T):T? {
     val url="https://api.weibo.com/webim/$path"
     val web=BrowserProfiles.create(context,account.profile)
     val result=CompletableDeferred<JSONObject?>()
     try {
+        web.settings.cacheMode=android.webkit.WebSettings.LOAD_NO_CACHE
         web.webViewClient=object:WeiboClient() {
             override fun recover(view:WebView) { result.complete(null) }
             override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean {
@@ -35,7 +38,8 @@ private suspend fun groupDocument(context:Context,account:Account,path:String):J
         }
         web.loadUrl(url,mapOf("Referer" to "https://api.weibo.com/chat/","Accept" to "application/json",
             "X-Requested-With" to "XMLHttpRequest"))
-        return withTimeoutOrNull(10000) { result.await() }
+        val data=withTimeoutOrNull(10000) { result.await() } ?: return null
+        return action(web,data)
     } finally {
         result.cancel()
         web.destroy()
@@ -47,8 +51,58 @@ internal suspend fun loadGroupCard(context:Context,account:Account,link:ChatGrou
     val data=groupDocument(context,account,"query_group.json?source=209678993&is_pc=1&query_member=1"+
         "&sort_by_jp=1&query_member_count=5&query_affi_friendship=1&id=$id") ?: return null
     val card=groupCard(data,id) ?: return null
-    val membership=withTimeoutOrNull(3500) {
-        groupDocument(context,account,"groupchat/is_members.json?gids=$id&source=209678993")
-    }
-    return card.copy(joined=membership?.takeIf { !it.isNull(id) }?.flag(id))
+    return card.copy(joined=checkMembership(context,account,id))
+}
+
+private fun membershipPath(id:String)="groupchat/is_members.json?gids=$id&source=209678993"
+
+private suspend fun checkMembership(context:Context,account:Account,id:String)=withTimeoutOrNull(5000) {
+    membership(groupDocument(context,account,membershipPath(id)),id)
+}
+
+private suspend fun WebView.evaluate(script:String):String {
+    val result=CompletableDeferred<String>()
+    evaluateJavascript(script) { result.complete(it ?: "null") }
+    return result.await()
+}
+
+// Only the confirmation dialog invokes this. Never retry a POST, even on timeout.
+internal suspend fun submitGroupJoin(context:Context,account:Account,link:ChatGroupLink,
+                                     access:GroupAccess,reason:String,verify:suspend ()->Unit):JoinResult {
+    val path=membershipPath(link.id)
+    return withGroupDocument(context,account,path) { web,initial ->
+        var first=true
+        joinGroup(link,access,reason,check={
+            if(first) {
+                first=false
+                membership(initial,link.id)
+            } else checkMembership(context,account,link.id)
+        },submit={ fields ->
+            if(initial.has("error") || initial.optInt("error_code")!=0) return@joinGroup initial
+            verify()
+            withTimeoutOrNull(15000) {
+                val url="https://api.weibo.com/webim/$path"
+                val script="""
+                    (() => {
+                      if(location.href!==${JSONObject.quote(url)} || window.joinSent) return false;
+                      window.joinSent=true;
+                      fetch('/webim/groupchat/apply_join.json',{
+                        method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',
+                        headers:{'Accept':'application/json','X-Requested-With':'XMLHttpRequest'},
+                        body:new URLSearchParams(${JSONObject(fields)})
+                      }).then(r=>r.text()).then(t=>window.joinReply=t).catch(()=>window.joinReply='');
+                      return true;
+                    })()
+                """.trimIndent()
+                if(web.url!=url || web.evaluate(script)!="true") return@withTimeoutOrNull null
+                var raw:String
+                do {
+                    delay(120)
+                    if(web.url!=url) return@withTimeoutOrNull null
+                    raw=web.evaluate("window.joinReply ?? null")
+                } while(raw=="null")
+                runCatching { JSONObject(JSONTokener(raw).nextValue() as String) }.getOrNull()
+            }
+        })
+    } ?: JoinResult.Unknown
 }

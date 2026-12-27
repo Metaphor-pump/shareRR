@@ -147,6 +147,13 @@ class DetailDeviceTest {
                 }
                 bounds("我的关注")
                 SystemClock.sleep(410)
+                tap("取消关注",exact=true)
+                bounds("确认不再关注 @测试作者？")
+                tap("取消",exact=true)
+                scenario.onActivity {
+                    assertSame(follows,home.current)
+                    assertTrue(writes.isEmpty())
+                }
                 tap("设置分组")
                 bounds("科研小组")
                 scenario.onActivity {
@@ -181,6 +188,15 @@ class DetailDeviceTest {
                     assertEquals(listOf(membership("91","314",true)),writes)
                     assertTrue(read>=4)
                     assertEquals("测试作者",store.localGroups(account.uid).single().members?.get("91"))
+                }
+                tap("取消关注",exact=true)
+                tap("确认",exact=true)
+                bounds("暂无匹配内容")
+                scenario.onActivity {
+                    assertSame(follows,home.current)
+                    assertEquals(2,writes.size)
+                    assertEquals(Submission("/api/friendships/destory",mapOf("uid" to "91")),writes.last())
+                    assertTrue(follows.rows.isEmpty())
                 }
             } finally {
                 scenario.onActivity { while(home.current!=null) home.closePost() }

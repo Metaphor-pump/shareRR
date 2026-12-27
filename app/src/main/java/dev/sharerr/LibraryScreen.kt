@@ -112,7 +112,7 @@ import android.os.CancellationSignal
                                     if(records.getOrNull(index-1) is FoundPost) PostSeparator()
                                     TimelineCard(home,item.post) { preview=it }
                                 }
-                                is FoundUser -> UserResult(home,item,groupAction=kind==Shelf.FOLLOWS &&
+                                is FoundUser -> UserResult(home,item,followActions=kind==Shelf.FOLLOWS &&
                                     (m.base.uid.isBlank() || m.base.uid==m.account.uid) && item.id!=m.account.uid)
                                 is FoundTopic -> Row(Modifier.fillMaxWidth().background(CardBg).clickable {
                                     home.library(Shelf.TOPIC,title=item.title,container=item.container)

@@ -264,6 +264,12 @@ class WeiboWeb(private val context: Context) : Weibo, DetailApi, ProfileApi, Mes
         submit(account,peer.send(text))
     }
 
+    override suspend fun sendGroupText(account:Account,peer:ChatPeer,text:String):ChatLine? {
+        require(peer.group)
+        val action=peer.send(text)
+        return groupReceipt(request(account.profile,action.path,action,account.uid),peer,account.uid)
+    }
+
     override suspend fun sendPhoto(account:Account,peer:ChatPeer,photo:Uri,caption:String) {
         val image=selectedImage(context.contentResolver,photo)
         val fields=mapOf((if(peer.group) "tochatid" else "tuid") to peer.id)

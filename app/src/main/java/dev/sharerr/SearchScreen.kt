@@ -314,7 +314,7 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
     }
 }
 
-@Composable internal fun UserResult(home: HomeModel,user: FoundUser,compact: Boolean=false,groupAction:Boolean=false) {
+@Composable internal fun UserResult(home: HomeModel,user: FoundUser,compact: Boolean=false,followActions:Boolean=false) {
     val site=remember { MotionSite() }
     val keyboard=LocalSoftwareKeyboardController.current
     Row(Modifier.fillMaxWidth().background(if(compact) Back else CardBg)
@@ -332,12 +332,26 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
                 overflow=TextOverflow.Ellipsis,lineHeight=19.sp,modifier=Modifier.padding(top=4.dp))
             if(user.followers.isNotBlank()) Text("粉丝 ${shortCount(user.followers)}",fontSize=12.sp,color=Muted)
         }
-        if(groupAction) {
+        if(followActions) {
             val groupSite=remember {MotionSite()}
-            TextButton(modifier=Modifier.track(groupSite),onClick={
-                keyboard?.hide()
-                home.manageGroups(Person(user.id,user.name,user.avatar,following=true),groupSite.frame())
-            }) {Text("设置分组",fontSize=14.sp)}
+            val person=Person(user.id,user.name,user.avatar,following=true)
+            val busy="${home.user?.uid}:follow-${user.id}" in home.operations
+            var ask by remember(user.id) { mutableStateOf(false) }
+            if(ask) ConfirmAction("取消关注","确认不再关注 @${user.name}？",{ask=false}) {
+                home.follow(person)
+            }
+            Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                TextButton(enabled=!busy,modifier=Modifier.track(groupSite),onClick={
+                    keyboard?.hide()
+                    home.manageGroups(person,groupSite.frame())
+                }) {Text("设置分组",fontSize=14.sp)}
+                TextButton(enabled=!busy,onClick={
+                    keyboard?.hide()
+                    ask=true
+                },colors=ButtonDefaults.textButtonColors(contentColor=MaterialTheme.colorScheme.error)) {
+                    Text("取消关注",fontSize=14.sp)
+                }
+            }
         } else if(user.following) Text("已关注",color=Muted,fontSize=13.sp,modifier=Modifier.padding(start=8.dp))
     }
     HorizontalDivider(Modifier.padding(start=if(compact) 66.dp else 76.dp),color=Tile)

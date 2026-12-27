@@ -84,4 +84,13 @@
 - 原版群路由从 `group_id`、`id` 或 `containerid` 取群号。正文中的 `weibo.com/p/230491<群号>` 与移动站的 `/client/version/group?containerid=230491<群号>` 使用相同的容器前缀。只在容器形式下去掉一次前缀。
 - [链接解析](../app/src/main/java/dev/sharerr/ChatGroupLink.kt)还识别 `sinaweibo://groupinfo`、`sinaweibo://groupchat` 和微博聊天页的 `check_gid`。限定域名和路径，外层跳转最多解析两层。普通用户、话题和网页仍按原有逻辑处理。
 - [群资料读取](../app/src/main/java/dev/sharerr/GroupCardWeb.kt)沿用微博网页聊天的查询方式。用当前账号的 WebView 请求 `webim/query_group.json`，只请求五名成员预览，核对群号后显示。另用 `webim/groupchat/is_members.json` 查询成员身份，结果缺失时参考群主、预览和当前账号已有的群会话。打开资料页不请求聊天记录。
-- [群信息页](../app/src/main/java/dev/sharerr/ChatGroupScreen.kt)允许刷新、查看个人主页和进入已加入的群。申请入群交给官方微博处理，未安装时尝试微博网页聊天页。没有实现原版的主页展示开关。
+- [群信息页](../app/src/main/java/dev/sharerr/ChatGroupScreen.kt)允许刷新、查看个人主页和进入已加入的群。0.8.18 将入群申请交给官方微博处理，0.8.20 增加下述流程。
+
+### 0.8.20 入群和群聊
+
+原版 Share 的 `groupchat/join` 请求使用 `id`、`uids`、`validate_type`。ShareRR 复用当前账号的网页会话，按微博网页聊天的入群流程处理。
+
+- [入群条件](../app/src/main/java/dev/sharerr/GroupJoin.kt)以群资料的 `validate_type` 为准。1 直接加入，4 转微博确认特殊资格。普通审核群可填写申请理由。人数已满和已知的关注、铁粉限制会显示提示。
+- 用户确认后先检查成员身份，提交前核对当前账号，在 WebIM 同源页面向 `groupchat/apply_join.json` 提交群号。需要审核时附带 `msg`，不附加关注操作。超时不重发。仅当成员身份已确认时自动打开会话。申请状态保存在当前账号的消息模块内，重新启动后以服务端成员身份为准。
+- 群消息沿用移动站的群列表、发送和上传接口。文字发送回执按群号和发送者过滤。拉取新消息沿用上次列表游标，避免跳过其他成员同时发送的消息。新打开的群在当前会话内保留在消息列表，退出群聊后移除。
+- [模拟用例](../app/src/test/java/dev/sharerr/GroupJoinTest.kt)覆盖加入、审核、异常、回执、增量消息和会话重开。未用真实账号提交入群申请或收发群消息。

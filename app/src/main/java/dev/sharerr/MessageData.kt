@@ -200,11 +200,28 @@ data class ChatPage(val title: String, val newestFirst: List<ChatLine>,
     }
 }
 
+// A group send can return a raw mid/from_user/content row before list catches up.
+internal fun groupReceipt(json:JSONObject,peer:ChatPeer,uid:String):ChatLine? {
+    require(peer.group)
+    if(!json.requireSuccess().flag("ok")) invalidResponse()
+    val data=json.optJSONObject("data") ?: return null
+    if(data.has("gid") && data.value("gid")!=peer.id) return null
+    if(data.optJSONArray("msgs")==null) return null
+    return try {
+        ChatPage.parse(json,peer).newestFirst.firstOrNull { it.uid==uid && it.id!="0" && it.text.isNotBlank() }
+    } catch(_:RemoteIssue) { null }
+}
+
 interface MessageApi {
     suspend fun unread(account: Account): Unread
     suspend fun inbox(account: Account, kind: InboxKind, page: Int): InboxPage
     suspend fun chat(account: Account, peer: ChatPeer, before: String="", since: String=""): ChatPage
     suspend fun send(account: Account, peer: ChatPeer, text: String)
+    suspend fun sendGroupText(account:Account,peer:ChatPeer,text:String):ChatLine? {
+        require(peer.group)
+        send(account,peer,text)
+        return null
+    }
     suspend fun sendPhoto(account:Account,peer:ChatPeer,photo:android.net.Uri,caption:String) {
         throw IllegalStateException("图片发送不可用")
     }

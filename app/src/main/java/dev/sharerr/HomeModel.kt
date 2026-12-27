@@ -201,6 +201,9 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
     fun notice(kind: InboxKind) {
         messages?.let { details.add(NoticeDestination(it,kind)) }
     }
+    internal suspend fun verifyGroupAccount(account:Account,link:ChatGroupLink) {
+        if(web.check(account.profile)!=account.uid || !account.sameSession(user) || current!==link) expired()
+    }
     internal fun showChatGroup(link:ChatGroupLink) {
         if(user!=null && current!=link) details.add(link)
     }

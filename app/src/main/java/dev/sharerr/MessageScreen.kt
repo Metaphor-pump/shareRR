@@ -317,6 +317,7 @@ import kotlinx.coroutines.launch
     var quit by remember {mutableStateOf(false)}
     if(quit) ConfirmAction("退出群聊","确定退出「"+chat.title+"」？此操作会改变微博上的群成员关系。",{quit=false}) {
         home.applyChange("quit-"+peer.key,Submission("/api/groupchat/quite",mapOf("gid" to peer.id))) {
+            home.messages?.leftGroup(peer)
             if(home.current===chat) home.closePost()
             home.messages?.fetch(InboxKind.CHATS)
             home.notify("已退出群聊")
@@ -401,7 +402,7 @@ import kotlinx.coroutines.launch
                 Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
                     when {
                         chat.loading && !chat.loaded -> CircularProgressIndicator(Modifier.size(24.dp))
-                        chat.loaded && chat.rows.isEmpty() -> Text("暂无私信",color=Muted)
+                        chat.loaded && chat.rows.isEmpty() -> Text(if(peer.group) "暂无群消息" else "暂无私信",color=Muted)
                         chat.more && chat.loaded -> TextButton(enabled=!chat.loading,onClick={chat.fetch(true)}) {Text("查看更早的消息")}
                     }
                 }
@@ -425,16 +426,16 @@ import kotlinx.coroutines.launch
         Row(Modifier.fillMaxWidth().background(CardBg).padding(start=12.dp,top=6.dp,bottom=6.dp,end=4.dp),
             verticalAlignment=Alignment.CenterVertically) {
             IconButton(enabled=!chat.sending,onClick={picker.launch(androidx.activity.result.PickVisualMediaRequest(
-                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))}) { Icon(Icons.Default.Image,"选择私信图片",tint=Muted) }
+                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))}) { Icon(Icons.Default.Image,if(peer.group) "选择群聊图片" else "选择私信图片",tint=Muted) }
             BasicTextField(chat.text,{chat.text=it},Modifier.weight(1f).background(Back,RoundedCornerShape(6.dp))
                 .padding(horizontal=12.dp,vertical=10.dp),maxLines=5,textStyle=TextStyle(color=Strong,fontSize=15.sp,lineHeight=22.sp),
                 cursorBrush=SolidColor(Aqua),enabled=!chat.sending,decorationBox={ content ->
-                    if(chat.text.isEmpty()) Text("发私信",color=Muted,fontSize=15.sp,lineHeight=22.sp)
+                    if(chat.text.isEmpty()) Text(if(peer.group) "发群消息" else "发私信",color=Muted,fontSize=15.sp,lineHeight=22.sp)
                     content()
                 })
             IconButton(onClick=chat::send,enabled=(chat.text.isNotBlank() || chat.photo!=null) && !chat.sending && chat.loaded) {
                 if(chat.sending) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp)
-                else Icon(Icons.AutoMirrored.Filled.Send,"发送私信",tint=if(chat.text.isBlank() && chat.photo==null || !chat.loaded) Muted else Aqua)
+                else Icon(Icons.AutoMirrored.Filled.Send,if(peer.group) "发送群消息" else "发送私信",tint=if(chat.text.isBlank() && chat.photo==null || !chat.loaded) Muted else Aqua)
             }
         }
     }

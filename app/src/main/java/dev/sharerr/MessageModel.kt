@@ -28,6 +28,13 @@ class MessageCenter(val account: Account, private val api: MessageApi, owner: Co
                     private val changed: (Unread)->Unit) {
     private val jobs=owner.child()
     val lists=InboxKind.entries.associateWith { InboxList(it) }
+    private val openedGroups=mutableSetOf<String>()
+    internal fun leftGroup(peer:ChatPeer) {
+        openedGroups.remove(peer.key)
+        chats.rows=chats.rows.filterNot { it.key==peer.key }
+        groupApplications.remove(peer.id)
+    }
+    internal val groupApplications=mutableStateMapOf<String,JoinResult>()
     val chats get()=lists.getValue(InboxKind.CHATS)
     internal var options:ConversationSettings?=null
     internal var server by mutableStateOf(Unread())
@@ -105,7 +112,10 @@ class MessageCenter(val account: Account, private val api: MessageApi, owner: Co
             try {
                 val page=api.inbox(account,kind,n)
                 ensureActive()
+                // Newly joined groups can be absent from the first inbox page.
+                val recent=if(kind==InboxKind.CHATS && n==1) list.rows.filter { it.key in openedGroups } else emptyList()
                 list.merge(page,n)
+                if(recent.isNotEmpty()) list.rows=(list.rows+recent).distinctBy { it.key }
                 if (n==1 && !kind.conversations) {
                     seen[kind]=server[kind]
                     update()
@@ -125,6 +135,11 @@ class MessageCenter(val account: Account, private val api: MessageApi, owner: Co
             val kind=if(peer.stranger) InboxKind.STRANGERS else InboxKind.CHATS
             val list=lists.getValue(kind)
             val current=list.rows.firstOrNull { it.key==peer.key }
+            if(peer.group) openedGroups.add(peer.key)
+            if(current==null && peer.group) {
+                val actor=Entry(peer.id,"",peer.name,peer.face,newest?.text.orEmpty(),newest?.time ?: 0L,"",0,false,false)
+                list.rows=listOf(InboxItem(peer.key,actor,peer=peer))+list.rows
+            }
             if (current!=null) {
                 if(current.unread>0) {
                     seen[kind]=minOf(server[kind],(seen[kind] ?: 0)+current.unread)
@@ -199,7 +214,15 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
             participants=people.values.toList()
         }
         val incoming=page.newestFirst
-        val merged=(if(older) rows+incoming else incoming+rows).distinctBy { it.id }
+        val merged=when {
+            older -> rows+incoming
+            peer.group && rows.firstOrNull()?.id!=serverCursor && rows.isNotEmpty() -> {
+                // Keep locally acknowledged sends above overlapping, slightly older server pages.
+                val receipts=rows.takeWhile { it.id!=serverCursor }
+                (incoming+receipts).sortedWith(compareByDescending<ChatLine> { it.id.length }.thenByDescending { it.id })+rows
+            }
+            else -> incoming+rows
+        }.distinctBy { it.id }
         if(older || !loaded) more=merged.size>rows.size
         if(!older && merged.size>rows.size && (!list.canScrollBackward || merged.first().uid==account.uid))
             goToLatest++
@@ -221,6 +244,8 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
     }
     private var retryHistory=false
     private var refreshPending=false
+    // Fetch from the last server page, not the send receipt. Other members may have posted meanwhile.
+    private var serverCursor=""
     init { fetch() }
 
     fun fetch(older: Boolean=false, automatic: Boolean=false) {
@@ -231,12 +256,16 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
         jobs.launch {
             try {
                 val before=if(older) rows.lastOrNull()?.id.orEmpty() else ""
-                val since=if(!older) rows.firstOrNull()?.id.orEmpty() else ""
+                val since=if(older) "" else serverCursor
                 val page=api.chat(account,peer,before,since)
                 ensureActive()
                 merge(page,older)
+                if(!older) page.newestFirst.firstOrNull()?.let { serverCursor=it.id }
             } catch(c: CancellationException) { throw c }
-            catch (_: Exception) { error=if(older) "更早的消息加载失败" else "暂时无法获取会话，请重试" }
+            catch (e: Exception) {
+                error=if(peer.group && e is RemoteIssue && e.kind!=RemoteIssue.Kind.FORMAT) e.message
+                    else if(older) "更早的消息加载失败" else "暂时无法获取会话，请重试"
+            }
             finally {
                 loading=false
                 if(refreshPending && isActive) { refreshPending=false; fetch() }
@@ -247,20 +276,26 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
     fun send() {
         val content=text.trim()
         val selected=photo
-        if(sending || (content.isEmpty() && selected==null)) return
+        if(!loaded || sending || (content.isEmpty() && selected==null)) return
         sending=true
         sendError=null
         jobs.launch {
             try {
-                if(selected!=null) api.sendPhoto(account,peer,selected,content)
-                else api.send(account,peer,content)
+                val receipt=when {
+                    selected!=null -> { api.sendPhoto(account,peer,selected,content); null }
+                    peer.group -> api.sendGroupText(account,peer,content)
+                    else -> { api.send(account,peer,content); null }
+                }
                 ensureActive()
+                if(receipt!=null && rows.none { it.id==receipt.id })
+                    merge(ChatPage(title,listOf(receipt)),false)
                 if(photo==selected) photo=null
                 if(text.trim()==content) text=""
                 if(loading) refreshPending=true else fetch()
             } catch(c: CancellationException) { throw c }
-            catch (_: Exception) {
-                sendError="未确认发送结果，已保留草稿。请先刷新会话再决定是否重发。"
+            catch (e: Exception) {
+                sendError=if(peer.group && e is RemoteIssue && e.kind in setOf(RemoteIssue.Kind.WEB,RemoteIssue.Kind.EXPIRED))
+                    "${e.message}，已保留草稿" else "未确认发送结果，已保留草稿。请先刷新会话再决定是否重发。"
             } finally { sending=false }
         }
     }
