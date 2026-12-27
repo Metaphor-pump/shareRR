@@ -64,6 +64,15 @@ class MediaTest {
         assertEquals("$server/6.mp4",media[5].streams.single().url)
     }
 
+    @Test fun tallBadgeSkipsPhoneScreenshotsAndStartsAtThreeToOne() {
+        val screenshot=Attachment("shot","","",width=1200,height=2608)
+        assertFalse(screenshot.tall)
+        assertFalse(screenshot.copy(height=3599).tall)
+        assertTrue(screenshot.copy(height=3600).tall)
+        assertTrue(screenshot.copy(height=7200).tall)
+        assertFalse(screenshot.copy(width=0).tall)
+    }
+
     @Test fun mixedPhotoNavigationExcludesVideoPosters() {
         val p = parse("$intro,$image,$second")
         assertEquals(listOf(true,false,true),p.media.map { it.video })

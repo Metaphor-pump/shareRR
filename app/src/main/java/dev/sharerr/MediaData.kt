@@ -13,7 +13,7 @@ data class Attachment(
     val width: Int = 0, val height: Int = 0,
     val plays: String = "", val streams: List<Stream> = emptyList()
 ) {
-    val tall get() = width > 0 && height > width * 2L
+    val tall get() = width > 0 && height >= width * 3L
     val gif get() = large.substringBefore('?').endsWith(".gif",ignoreCase=true)
     val wide get() = width > 0 && width >= height
 }
