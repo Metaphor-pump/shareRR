@@ -1,0 +1,79 @@
+name: Android
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      version: ${{ steps.apk.outputs.version }}
+      code: ${{ steps.apk.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Check documentation and release tools
+        run: |
+          python3 scripts/check.py --source-only
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"
+      - name: Unit tests, Android test compilation, lint and release APK
+        run: >-
+          ./gradlew --no-daemon --max-workers=2 --stacktrace
+          :app:testDebugUnitTest :app:assembleDebugAndroidTest :app:lintDebug :app:assembleRelease
+      - name: Check APK version
+        id: apk
+        run: python3 scripts/release.py check-build
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-reports
+          path: |
+            app/build/reports/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    name: Verify and publish APK
+    needs: build
+    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install APK verification tools
+        run: sdkmanager "build-tools;37.0.0"
+      - name: Verify signed draft, attach SHA-256 and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_VERSION: ${{ needs.build.outputs.version }}
+          APK_CODE: ${{ needs.build.outputs.code }}
+        run: python3 scripts/release.py finalize

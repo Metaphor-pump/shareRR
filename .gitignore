@@ -7,3 +7,9 @@ local.properties
 .idea/
 *.jks
 *.keystore
+*.p12
+*.pem
+key.properties
+.env
+__pycache__/
+.openidea/

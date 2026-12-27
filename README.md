@@ -1,5 +1,7 @@
 # ShareRR · Android 0.8.15
 
+[下载最新版 APK](https://github.com/Metaphor-pump/shareRR/releases/latest) · [Android 构建记录](https://github.com/Metaphor-pump/shareRR/actions/workflows/android.yml) · [构建和发布说明](docs/21-release.md)
+
 独立应用 `dev.sharerr`，Android 9 及以上。首页、微博正文、评论、楼中楼、转发列表和图片预览使用 Kotlin / Jetpack Compose。通过微博移动站登录，数据请求复用对应账号的会话。与原版 Share 并存，首次使用需要单独登录。
 
 [0.8.3 时间线首次显示](docs/09-android.md#083-时间线首次显示) · [0.8.2 分组编辑、管理页返回与剩余差距](docs/19-group-management.md) · [0.8.1 聊天记录、文章和连续转场](docs/18-chat-reader.md) · [0.8.0 功能对照与验收记录](docs/17-integration.md)
@@ -52,7 +54,7 @@
 
 **互动操作**　点详情页及评论右侧的心形按钮会请求点赞或取消赞，可在「设置 → 操作与发布」改成长按。普通发布、转发、评论和回复在点「发送」后提交。已确认的定时任务会在后台执行。发微博默认公开，也可改为好友圈或仅自己可见。转发和评论的联动选项默认关闭。这些写入操作未在真实账号上提交测试。
 
-[首页与账号实现](docs/09-android.md) · [详情页分析、实现与验收](docs/10-detail.md) · [图片和多视频](docs/11-media.md) · [个人主页与设置](docs/12-profile-settings.md) · [消息、转场与九宫格](docs/13-messages.md) · [搜索和热搜](docs/14-search.md) · [原生编辑器与发布](docs/15-publish.md) · [Android 源码](app/src/main/java/dev/sharerr) · [本地调试包](app/build/outputs/apk/debug/app-debug.apk)
+[首页与账号实现](docs/09-android.md) · [详情页分析、实现与验收](docs/10-detail.md) · [图片和多视频](docs/11-media.md) · [个人主页与设置](docs/12-profile-settings.md) · [消息、转场与九宫格](docs/13-messages.md) · [搜索和热搜](docs/14-search.md) · [原生编辑器与发布](docs/15-publish.md) · [Android 源码](app/src/main/java/dev/sharerr)
 
 ```sh
 ./gradlew testDebugUnitTest assembleDebug lintDebug
