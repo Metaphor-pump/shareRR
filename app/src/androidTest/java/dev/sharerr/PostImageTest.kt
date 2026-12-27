@@ -47,6 +47,16 @@ class PostImageTest {
         val h=if(full) bitmap.height else w
         val pixels=IntArray(w*h)
         bitmap.getPixels(pixels,0,w,bitmap.width-w,bitmap.height-h,w,h)
+        val scale=bitmap.width/1080f
+        val cx=w-(161*scale).toInt()
+        val cy=h-(155*scale).toInt()
+        val radius=(24*scale).toInt()
+        assertTrue("二维码中央应显示微博红色标志",(cy-radius..cy+radius).any { y ->
+            (cx-radius..cx+radius).any { x ->
+                val pixel=pixels[y*w+x]
+                Color.red(pixel)>180 && Color.green(pixel)<90 && Color.blue(pixel)<90
+            }
+        })
         val link=decodeCode(w,h,pixels)
         assertEquals("https://m.weibo.cn/status/$id",link)
         assertEquals(id,statusId(link!!))
@@ -59,6 +69,16 @@ class PostImageTest {
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }
         bitmap.recycle()
         return file
+    }
+
+    @Test fun appSourceDoesNotAppearOnPoster()=runBlocking<Unit> {
+        val post=JSONObject("""{"id":5380684610012445,"user":{"id":42,"screen_name":"作者"},"text":"正文"}""").asPost()!!
+        val clean=renderPostImage(context,post.copy(source=""),emptyList(),originals=false)
+        val tagged=renderPostImage(context,post.copy(source="来自 ShareRR"),emptyList(),originals=false)
+        try {
+            assertTrue(clean.bitmap.sameAs(tagged.bitmap))
+            checkCode(tagged.bitmap,post.id)
+        } finally { clean.bitmap.recycle();tagged.bitmap.recycle() }
     }
 
     @Test fun darkPaperChangesTextQuoteAndDividersWithoutMovingContent()=runBlocking<Unit> {
@@ -153,7 +173,7 @@ class PostImageTest {
                     }
                 } finally { resolver.delete(shared,null,null) }
                 if(Build.VERSION.SDK_INT>=29) {
-                    val uri=savePostImage(context,output,"ShareRR-test-${System.nanoTime()}.png")
+                    val uri=savePostImage(context,output,"ShareRR-test-${System.nanoTime()}.png",SaveTarget(SaveKind.IMAGE,unique=false)).uri
                     try {
                         assertEquals("https://m.weibo.cn/status/${post.id}",scanPhotoCode(context,uri))
                         resolver.openInputStream(uri)!!.use { stream ->

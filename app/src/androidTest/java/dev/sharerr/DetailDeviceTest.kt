@@ -1150,8 +1150,8 @@ class DetailDeviceTest {
                     val pixels=shot.copy(Bitmap.Config.ARGB_8888,false)
                     try {
                         val x=(5*screen.density).toInt()
-                        val color=pixels.getPixel(x,title.centerY())
-                        assertEquals(0xff009688.toInt(),color)
+                        val color=0xff009688.toInt()
+                        assertEquals("顶栏",shown,color==pixels.getPixel(x,title.centerY()))
                         assertEquals("底栏",shown,color==pixels.getPixel(x,nav.centerY()))
                         assertEquals("悬浮按钮",button,color==pixels.getPixel(fab.centerX()-(18*screen.density).toInt(),fab.centerY()))
                     } finally {pixels.recycle();shot.recycle()}
@@ -1798,6 +1798,14 @@ class DetailDeviceTest {
                 back()
                 back()
                 tap("图片与视频")
+                tap("保存与下载")
+                bounds("图片保存目录")
+                bounds("视频保存目录")
+                bounds("同时下载任务数")
+                tap("防止重复保存视频")
+                scenario.onActivity { assertFalse(home.settings.config[Option.UNIQUE_VIDEOS]) }
+                tap("防止重复保存视频")
+                back()
                 bounds("自动播放下一段视频")
                 tap("图片加载质量")
                 bounds("缩略图")
@@ -1853,6 +1861,7 @@ class DetailDeviceTest {
                 saved.select(account.uid)
                 assertEquals(rules,saved.rules)
                 assertEquals(initial.copy(night="夜间蓝",mode="定时")
+                    .with(Option.UNIQUE_VIDEOS,true)
                     .with(Option.AVATARS,true).with(Option.THEMED_NAMES,true).with(Option.FAB_LEFT,false)
                     .with(Option.SHOW_MEDIA,true).with(Option.SHOW_COMMENT_PHOTO,false)
                     .with(Option.UNREAD,true).with(Option.FILTER,true).with(Option.HIDE_HOT_SEARCH,false),saved.config)

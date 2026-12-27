@@ -30,7 +30,7 @@ enum class SettingsPage(val label:String) {
     THEME("主题风格"), STYLE("微博样式"), LAYOUT("首页与导航"),
     MEDIA("图片与视频"), ACTIONS("操作与发布"), MESSAGES("消息提醒"),
     SEARCH("搜索与历史"), FILTERS("内容过滤"), CACHE("缓存管理"),
-    TABS("底栏项目及排序"), SIDEBAR("侧栏项目及排序"), QUALITY("图片加载质量"),
+    TABS("底栏项目及排序"), SIDEBAR("侧栏项目及排序"), QUALITY("图片加载质量"), DOWNLOADS("保存与下载"),
     BLOCK("屏蔽用户"), WORDS("屏蔽关键词"), SOURCES("屏蔽微博来源");
 
     companion object {
@@ -56,7 +56,7 @@ internal val settingWeight=FontWeight.Medium
     Text(text,color=Aqua,fontWeight=FontWeight.SemiBold,fontSize=14.sp,modifier=Modifier.padding(start=22.dp,top=18.dp,bottom=6.dp))
 }
 
-@Composable private fun SettingContent(
+@Composable internal fun SettingContent(
     title:String,summary:String,modifier:Modifier,trailing:@Composable ()->Unit
 ) {
     Row(Modifier.fillMaxWidth().heightIn(min=56.dp).then(modifier)
@@ -157,7 +157,7 @@ internal val settingWeight=FontWeight.Medium
         SettingsPage.LAYOUT -> {
             link(SettingsPage.TABS)
             link(SettingsPage.SIDEBAR)
-            store.OptionRow(Option.HIDE_NAV,"上滑隐藏底栏和悬浮按钮","下滑时重新显示")
+            store.OptionRow(Option.HIDE_NAV,"上滑隐藏顶栏、底栏和悬浮按钮","在时间线下滑时重新显示")
             Choice("悬浮按钮位置",if(p[Option.FAB_LEFT]) "左侧" else "右侧",listOf("左侧","右侧")) {
                 store.change(p.with(Option.FAB_LEFT,it=="左侧"))
             }
@@ -166,6 +166,7 @@ internal val settingWeight=FontWeight.Medium
         SettingsPage.TABS -> NavigationEditor(store,true)
         SettingsPage.SIDEBAR -> NavigationEditor(store,false)
         SettingsPage.MEDIA -> {
+            link(SettingsPage.DOWNLOADS)
             SectionTitle("图片")
             store.OptionRow(Option.SHOW_MEDIA,"时间线显示图片和视频","关闭后仍可在微博正文查看")
             store.OptionRow(Option.SHOW_COMMENT_PHOTO,"显示评论图片")
@@ -177,6 +178,7 @@ internal val settingWeight=FontWeight.Medium
             store.OptionRow(Option.MOVIE_MUTED,"默认静音播放")
             store.OptionRow(Option.PLAY_NEXT,"自动播放下一段视频","仅限同一条微博内的视频")
         }
+        SettingsPage.DOWNLOADS -> DownloadSettings(store)
         SettingsPage.QUALITY -> {
             @Composable fun quality(title:String,key:String) {
                 Choice(title,p.choice(key,"默认"),listOf("默认","缩略图","原图","仅在非计费网络使用原图")) {

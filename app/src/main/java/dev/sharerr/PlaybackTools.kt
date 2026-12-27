@@ -1,20 +1,13 @@
 package dev.sharerr
 
-import androidx.core.net.toUri
-
 import android.app.Activity
-import android.app.DownloadManager
 import android.app.PictureInPictureParams
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.Settings
 import android.util.Rational
 import android.widget.Toast
 import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
@@ -29,8 +22,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
-import java.net.URL
-import java.net.HttpURLConnection
 import kotlin.math.roundToInt
 
 internal fun downloadStream(available:List<Stream>,selected:Int):String?=
@@ -62,54 +53,15 @@ private fun Activity.smallPlayer(ratio:Float) {
     if(!entered) hint("无法进入画中画，请检查系统浮窗权限")
 }
 
-private suspend fun legacyDownload(activity:Activity,uri:Uri,src:String) {
-    try {
-        withContext(Dispatchers.IO) {
-            val conn=URL(src).openConnection() as HttpURLConnection
-            try {
-                conn.connectTimeout=15000
-                conn.readTimeout=30000
-                conn.setRequestProperty("Referer",HOME)
-                check(conn.responseCode==200 && conn.contentType?.contains("text/")!=true)
-                conn.inputStream.use { input ->
-                    checkNotNull(activity.contentResolver.openOutputStream(uri,"w")).use { out ->
-                        val buffer=ByteArray(65536)
-                        while(true) {
-                            ensureActive()
-                            val read=input.read(buffer)
-                            if(read<0) break
-                            out.write(buffer,0,read)
-                        }
-                    }
-                }
-            } finally { conn.disconnect() }
-        }
-        activity.hint("视频已保存")
-    } catch(e:Exception) {
-        if(e is CancellationException) throw e
-        activity.hint("下载中断，请重试")
-    }
-}
-
 @Composable internal fun VideoMenu(movie:MovieState) {
     val activity=LocalActivity.current ?: return
-    val scope=rememberCoroutineScope()
-    var legacy by remember { mutableStateOf("") }
-    val save=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) {
-        if(it!=null && legacy.isNotEmpty()) scope.launch { legacyDownload(activity,it,legacy) }
+    val save=rememberMediaSave(SaveKind.VIDEO) { target,url ->
+        MediaDownloads.enqueue(activity,target,url)
     }
     fun download() {
         val src=downloadStream(movie.active.streams,movie.track)
             ?:return activity.hint("当前没有可直接下载的视频文件")
-        val name="ShareRR_${movie.request.postId}_${movie.index+1}_${System.currentTimeMillis()}.mp4"
-        if(Build.VERSION.SDK_INT<29) { legacy=src;save.launch(name);return }
-        runCatching {
-            val req=DownloadManager.Request(src.toUri()).addRequestHeader("Referer",HOME)
-                .setTitle(name).setMimeType("video/mp4")
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,name)
-            activity.getSystemService(DownloadManager::class.java).enqueue(req)
-        }.onSuccess { activity.hint("已加入系统下载队列") }.onFailure { activity.hint("无法创建下载任务") }
+        save(src)
     }
     Box {
         ToolIcon(Icons.Default.MoreVert,"视频选项") { movie.menu="tools" }

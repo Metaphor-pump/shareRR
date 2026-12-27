@@ -3,8 +3,6 @@ package dev.sharerr
 import android.content.ComponentName
 import android.content.Intent
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -42,7 +40,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
-import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import coil3.size.Size
@@ -93,23 +90,8 @@ private fun Modifier.photoFlight(from: Rect?, progress: Float, aspect: Float, ro
     val context = LocalContext.current
     val prefs=LocalPrefs.current
     val scope = rememberCoroutineScope()
-    var pendingUrl by remember { mutableStateOf<String?>(null) }
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/*")) { uri ->
-        val url = pendingUrl
-        pendingUrl=null
-        if (uri != null && url != null) scope.launch {
-            val success = withContext(Dispatchers.IO) {
-                runCatching {
-                    val disk = requireNotNull(context.imageLoader.diskCache)
-                    requireNotNull(disk.openSnapshot(url)).use { snapshot ->
-                        snapshot.data.toFile().inputStream().use { source ->
-                            requireNotNull(context.contentResolver.openOutputStream(uri)).use { source.copyTo(it) }
-                        }
-                    }
-                }.isSuccess
-            }
-            Toast.makeText(context,if (success) "原图已保存" else "原图缓存不可用，请重新加载",Toast.LENGTH_SHORT).show()
-        }
+    val save=rememberMediaSave(SaveKind.IMAGE) { target,url ->
+        MediaDownloads.enqueue(context,target,url)
     }
     val flight=remember { DetailMotion(value.frames.isEmpty() && value.overflow==null) }
     val currentClose by rememberUpdatedState(close)
@@ -279,10 +261,7 @@ private fun Modifier.photoFlight(from: Rect?, progress: Float, aspect: Float, ro
                         }
                         ActionListItem("保存原图",ready && !fallback) {
                             actions=false
-                            pendingUrl=url
-                            val ext = url.substringBefore('?').substringAfterLast('.').lowercase()
-                                .takeIf { it in setOf("png","gif","webp","jpg","jpeg","avif") } ?: "jpg"
-                            save.launch("ShareRR_${System.currentTimeMillis()}.$ext")
+                            save(url)
                         }
                         if(!fallback) ActionListItem("重新加载原图",!sharing) { actions=false;retry() }
                     }

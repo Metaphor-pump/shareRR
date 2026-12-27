@@ -1,11 +1,7 @@
 package dev.sharerr
 
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -188,24 +184,21 @@ private data class ImageContent(val post:Post,val comments:List<Entry>,val origi
     val busy=exporting || switching
     val bitmap=image.bitmap
     fun toast(text: String)=Toast.makeText(context,text,Toast.LENGTH_SHORT).show()
-    fun export(share: Boolean,document: Uri?=null) {
+    fun export(share: Boolean,target:SaveTarget=SaveTarget(SaveKind.IMAGE)) {
         if (busy) return
         exporting=true
         scope.launch {
             try {
                 if (share) context.startActivity(Intent.createChooser(postImageShareIntent(context,bitmap),"分享图片"))
                 else {
-                    savePostImage(context,bitmap,name,document)
-                    toast(if(document==null) "已保存到相册 ShareRR" else "图片已保存")
+                    toast(savePostImage(context,bitmap,name,target).message(target))
                 }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { toast(if(share) "无法分享图片" else "保存失败，请检查存储空间") }
             finally { exporting=false }
         }
     }
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
-        if (uri!=null) export(false,uri)
-    }
+    val save=rememberMediaSave(SaveKind.IMAGE) { target,_ -> export(false,target) }
     var repeat by remember {mutableStateOf(false)}
     PageMotion(remember {Any()},back={if(repeat) again() else close()},source=source,enabled=!exporting) {
         val leave=LocalExit.current
@@ -238,7 +231,7 @@ private data class ImageContent(val post:Post,val comments:List<Entry>,val origi
                 }
                 Row(Modifier.fillMaxWidth().background(CardBg).heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically) {
                     TextButton(enabled=!busy,modifier=Modifier.weight(1f),onClick={
-                        if(Build.VERSION.SDK_INT>=29) export(false) else picker.launch(name)
+                        save(name)
                     }) {
                         Icon(Icons.Default.SaveAlt,null,Modifier.size(20.dp),tint=Aqua)
                         Text("保存图片",Modifier.padding(start=8.dp),color=Aqua)

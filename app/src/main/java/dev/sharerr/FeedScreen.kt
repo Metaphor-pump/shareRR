@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.Color
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.*
 import kotlinx.coroutines.launch
 import java.time.*
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 
 private val feedRefreshThreshold=56.dp
 
@@ -126,8 +128,8 @@ private val feedRefreshThreshold=56.dp
     val hideOnScroll=prefs[Option.HIDE_NAV]
     val threshold=with(LocalDensity.current) { 10.dp.toPx() }
     val barScroll=remember(list,onFeed,hideOnScroll,threshold) { FeedBarScroll(threshold) }
-    val hideBottom=hideOnScroll && onFeed && menu==Menu.NONE && barScroll.hidden && list.canScrollBackward
-    val slide=animateFloatAsState(if(hideBottom) 1f else 0f,tween(300),label="时间线底栏")
+    val hideBars=hideOnScroll && onFeed && menu==Menu.NONE && barScroll.hidden && list.canScrollBackward
+    val slide=animateFloatAsState(if(hideBars) 1f else 0f,tween(300),label="时间线上下栏")
     val first=homePages(tabs).first()
     HomeDrawer(enabled=LocalForeground.current && menu==Menu.NONE && photo==null,
         swipeToOpen=onFeed,edgeOnly=first!="时间线",drawerContent={
@@ -171,8 +173,12 @@ private val feedRefreshThreshold=56.dp
             HomePages(m,tabs,menu==Menu.NONE && closed && photo==null,drawer=openDrawer) {
                 CompositionLocalProvider(LocalFeedImages provides images) { HomeWallpaper() }
                 Column(Modifier.fillMaxSize()) {
-                    // Keep the toolbar's visual and accessibility bounds above the scrolling cards.
-                    Row(Modifier.fillMaxWidth().height(56.dp).zIndex(1f).background(Toolbar).padding(horizontal=4.dp),
+                    // Keep the controls at full size while giving the list each pixel the toolbar vacates.
+                    Row(Modifier.fillMaxWidth().zIndex(1f).clipToBounds().layout { measurable,constraints ->
+                        val bar=measurable.measure(constraints)
+                        val offset=(bar.height*slide.value).roundToInt()
+                        layout(bar.width,bar.height-offset) { bar.placeRelative(0,-offset) }
+                    }.height(56.dp).background(Toolbar).padding(horizontal=4.dp),
                         verticalAlignment=Alignment.CenterVertically) {
                         ToolIcon(Icons.Default.Menu,"打开侧栏") {menu=Menu.NONE;openDrawer()}
                         key(group.name) {

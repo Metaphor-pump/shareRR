@@ -33,7 +33,7 @@ internal class PostImageTooTall : Exception()
 private const val WIDTH=1080
 private const val MARGIN=48
 private const val BODY=WIDTH-2*MARGIN
-private const val QR_SIDE=224
+private const val QR_SIDE=226
 private const val FOOTER_BOTTOM=42
 // Export colors belong to the document and don't depend on the current screen theme.
 private enum class Paper(val background:Int,val ink:Int,val muted:Int,val link:Int,val tile:Int,val divider:Int) {
@@ -170,7 +170,10 @@ private class PostCanvas(val context: Context,val originals: Boolean,val paper:P
         val top=y
         image(Attachment("avatar",face,face),MARGIN,y,110,110,avatar=name)
         val x=MARGIN+136
-        val details=listOf(if(at>0) stamp.format(Instant.ofEpochMilli(at)) else "",plain(source))
+        val origin=plain(source).trim().takeUnless {
+            it.removePrefix("来自").trim().equals("ShareRR",ignoreCase=true)
+        }
+        val details=listOf(if(at>0) stamp.format(Instant.ofEpochMilli(at)) else "",origin.orEmpty())
             .filter(String::isNotBlank).joinToString("  ·  ")
         y+=if (details.isBlank()) 24 else 1
         text(name,x,WIDTH-MARGIN-x,44,bold=true,single=true)
@@ -238,7 +241,7 @@ private class PostCanvas(val context: Context,val originals: Boolean,val paper:P
         val footer=y
         val left=BODY-QR_SIDE-32
         y+=52
-        text("ShareRR  ·  扫码查看微博",MARGIN,left,38,paper.link,bold=true,single=true)
+        text("扫码查看微博",MARGIN,left,38,paper.link,bold=true,single=true)
         y+=18
         text(permalink.removePrefix("https://"),MARGIN,left,30,paper.muted,single=true)
         y=footer+QR_SIDE+FOOTER_BOTTOM
@@ -249,10 +252,22 @@ private class PostCanvas(val context: Context,val originals: Boolean,val paper:P
     private fun stampCode(output:Bitmap,scale:Float) {
         val side=(QR_SIDE*scale).roundToInt()
         val code=QRCodeWriter().encode(permalink,BarcodeFormat.QR_CODE,side,side,
-            mapOf(EncodeHintType.MARGIN to 4,EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M))
+            mapOf(EncodeHintType.MARGIN to 4,EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H))
         val pixels=IntArray(side*side) { if(code[it%side,it/side]) Color.BLACK else Color.WHITE }
-        output.setPixels(pixels,0,side,output.width-(MARGIN*scale).roundToInt()-side,
-            output.height-(FOOTER_BOTTOM*scale).roundToInt()-side,side,side)
+        val left=output.width-(MARGIN*scale).roundToInt()-side
+        val top=output.height-(FOOTER_BOTTOM*scale).roundToInt()-side
+        output.setPixels(pixels,0,side,left,top,side,side)
+
+        // Size the badge against the actual symbol, excluding the quiet zone and pixel padding.
+        val symbol=code.enclosingRectangle
+        val cx=left+symbol[0]+symbol[2]/2f
+        val cy=top+symbol[1]+symbol[3]/2f
+        val radius=symbol[2]*.12f
+        val canvas=Canvas(output)
+        canvas.drawRoundRect(cx-radius,cy-radius,cx+radius,cy+radius,radius*.3f,radius*.3f,paint(Color.WHITE))
+        val logo=BitmapFactory.decodeResource(context.resources,R.drawable.weibo_qr_logo)
+        val half=radius*.84f
+        canvas.drawBitmap(logo,null,RectF(cx-half,cy-half,cx+half,cy+half),paint(Color.WHITE))
     }
 
     suspend fun render(): PostImage {

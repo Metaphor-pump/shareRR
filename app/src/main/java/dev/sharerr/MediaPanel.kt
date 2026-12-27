@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.work.Configuration
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
@@ -27,7 +28,11 @@ import coil3.gif.AnimatedImageDecoder
 import coil3.memory.MemoryCache
 import okio.Path.Companion.toOkioPath
 
-class ShareApplication : Application(), SingletonImageLoader.Factory {
+class ShareApplication : Application(), SingletonImageLoader.Factory, Configuration.Provider {
+    // UnreadJob uses 9205 and scheduled posts start at 1,000,000.
+    override val workManagerConfiguration:Configuration
+        get()=Configuration.Builder().setJobSchedulerJobIdRange(10000,999999).build()
+
     override fun newImageLoader(context: Context): ImageLoader {
         val low = context.getSystemService(ActivityManager::class.java).isLowRamDevice
         return ImageLoader.Builder(context)

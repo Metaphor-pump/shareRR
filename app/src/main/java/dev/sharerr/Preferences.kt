@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class Option(val initial: Boolean = false) {
+    UNIQUE_IMAGES(true), UNIQUE_VIDEOS(true),
     AVATARS(true), BADGES(true), CARDS(true), ACTIONS(true), SOURCE(true),
     // Read and round-trip old style keys. Rendering no longer depends on them.
     BOLD(true), INDENT, DIVIDERS,
@@ -124,6 +125,7 @@ data class Visibility(val prefs: Preferences, val rules: List<Rule>) {
     private companion object { val tags=Regex("<[^>]+>") }
 }
 
+internal val LocalReaderStore=staticCompositionLocalOf<PreferenceStore?> { null }
 internal val LocalPrefs = compositionLocalOf { Preferences() }
 internal val LocalVisibility = compositionLocalOf { Visibility(Preferences(),emptyList()) }
 
@@ -171,7 +173,7 @@ internal val TealText: Color @Composable get() = if (LocalPalette.current.night)
         primary=palette.link, onPrimary=if(night) Color.Black else Color.White,
         background=palette.back,surface=palette.back,onSurface=palette.title,surfaceContainerHigh=palette.card,
         onBackground=palette.title,secondary=palette.accent)
-    CompositionLocalProvider(LocalPrefs provides p, LocalVisibility provides Visibility(p,settings.rules),
+    CompositionLocalProvider(LocalReaderStore provides settings, LocalPrefs provides p, LocalVisibility provides Visibility(p,settings.rules),
         LocalPalette provides palette) {
         MaterialTheme(colorScheme=colors,content=content)
     }
