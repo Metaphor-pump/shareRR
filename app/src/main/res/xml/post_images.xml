@@ -1,0 +1,5 @@
+<paths>
+    <cache-path name="post_images" path="post-images/" />
+    <files-path name="draft_images" path="draft-images/" />
+    <files-path name="draft_videos" path="draft-videos/" />
+</paths>

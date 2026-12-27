@@ -1,0 +1,441 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package dev.sharerr
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
+
+@Composable internal fun Counter(n: Int,modifier: Modifier=Modifier) {
+    if(n<=0) return
+    Box(modifier.defaultMinSize(18.dp,18.dp).background(Color(0xffe14a44),CircleShape)
+        .padding(horizontal=4.dp),contentAlignment=Alignment.Center) {
+        Text(if(n>99) "99+" else n.toString(),fontSize=11.sp,lineHeight=14.sp,color=Color.White)
+    }
+}
+
+@Composable private fun Category(label: String, icon: ImageVector, count: Int, click: ()->Unit) {
+    Row(Modifier.fillMaxWidth().height(68.dp).clickable(onClick=click).padding(horizontal=16.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        Box(Modifier.size(48.dp).background(Accent,CircleShape),contentAlignment=Alignment.Center) {
+            Icon(icon,null,tint=Color.White,modifier=Modifier.size(28.dp))
+        }
+        Text(label,Modifier.weight(1f).padding(start=8.dp),fontSize=16.sp,lineHeight=22.sp,color=Strong,maxLines=1,overflow=TextOverflow.Ellipsis)
+        Counter(count)
+    }
+}
+
+@Composable internal fun MessageHome(home: HomeModel, center: MessageCenter, modifier: Modifier, drawer: ()->Unit) {
+    val list=center.chats
+    val options=center.options
+    var mode by remember {mutableStateOf("消息")}
+    var popup by remember {mutableStateOf<InboxItem?>(null)}
+    popup?.let { ChatOptions(home,it) {popup=null} }
+    val prefs=LocalPrefs.current
+    val unread=center.unread.filtered(prefs)
+    var menu by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
+    val query=search.trim()
+    val focus=remember { FocusRequester() }
+    fun endSearch() { searching=false; search="" }
+    fun startSearch() { searching=true; list.list.requestScrollToItem(0) }
+    fun refresh() { center.fetch(InboxKind.CHATS); if(prefs[Option.UNREAD]) center.poll() }
+    // The pager may compose this page during a cancelled swipe. Only openMessages
+    // starts the first request after a tap or a committed page change.
+    Column(modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().height(56.dp).background(Toolbar).padding(horizontal=4.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            if (searching) ToolIcon(Icons.AutoMirrored.Filled.ArrowBack,"结束搜索",::endSearch)
+            else ToolIcon(Icons.Default.Menu,"打开侧栏",drawer)
+            Box {
+                Row(Modifier.fillMaxHeight().clickable { menu=true }.padding(start=8.dp,end=16.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Text("消息",color=BarText,fontSize=18.sp,lineHeight=24.sp)
+                    Icon(Icons.Default.CleaningServices,"消息选项",Modifier.size(18.dp),tint=BarText)
+                }
+                DropdownMenu(menu,{menu=false}) {
+                    DropdownMenuItem(text={Text("核对微博未读")},onClick={menu=false;home.receipts()})
+                    DropdownMenuItem(text={Text("清除本地未读提示")},onClick={menu=false;center.dismiss()})
+                    DropdownMenuItem(text={Text("我发出的评论")},onClick={menu=false;home.notice(InboxKind.SENT)})
+                    DropdownMenuItem(text={Text("我点过的赞")},onClick={menu=false;home.library(Shelf.LIKES)})
+                    DropdownMenuItem(text={Text("新关注")},onClick={
+                        menu=false;center.seenFollows();home.library(Shelf.FANS,center.account.uid,"我的粉丝")
+                    })
+                    for(label in listOf("消息","群聊列表","已屏蔽和删除的会话")) if(label!=mode)
+                        DropdownMenuItem(text={Text(label)},onClick={menu=false;mode=label;list.list.requestScrollToItem(0)})
+                    DropdownMenuItem(text={Text("消息设置")},onClick={menu=false;home.settingsPage=SettingsPage.MESSAGES})
+                    DropdownMenuItem(text={Text("在微博网页版打开")},onClick={menu=false;home.open("message","消息")})
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            ToolIcon(Icons.Default.Edit,"发微博") { home.writePost() }
+            ToolIcon(Icons.Default.Search,"搜索消息",::startSearch)
+        }
+        PullToRefreshBox(list.loading && list.loaded && !list.list.canScrollBackward,::refresh,
+            modifier=Modifier.weight(1f).fillMaxWidth().background(CardBg)) {
+            LazyColumn(state=list.list,modifier=Modifier.fillMaxSize()) {
+                item("search") {
+                    Box(Modifier.padding(start=16.dp,end=16.dp,top=12.dp,bottom=8.dp)
+                        .fillMaxWidth().height(32.dp).clip(CircleShape)
+                        .background(if(LocalPalette.current.night) Color.Black.copy(.55f) else Back),
+                        contentAlignment=Alignment.Center) {
+                        if (searching) {
+                            LaunchedEffect(Unit) { focus.requestFocus() }
+                            BasicTextField(search,{search=it},Modifier.fillMaxWidth().padding(horizontal=13.dp).focusRequester(focus),
+                                singleLine=true,textStyle=TextStyle(color=Strong,fontSize=13.sp,lineHeight=18.sp),cursorBrush=SolidColor(Aqua),
+                                decorationBox={ content ->
+                                    if(search.isBlank()) Text("搜索已加载的私信",fontSize=13.sp,lineHeight=18.sp,color=Muted)
+                                    content()
+                                })
+                        } else Row(Modifier.fillMaxSize().clickable(onClick=::startSearch),horizontalArrangement=Arrangement.Center,
+                            verticalAlignment=Alignment.CenterVertically) {
+                            Icon(Icons.Default.Search,null,Modifier.size(16.dp),tint=Ink)
+                            Text("搜索",color=Ink,fontSize=13.sp,lineHeight=18.sp)
+                        }
+                    }
+                }
+                if(mode!="消息") item("scope") {
+                    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Text(mode,Modifier.weight(1f),color=Aqua,fontSize=15.sp)
+                        TextButton(onClick={mode="消息"}) {Text("全部会话")}
+                    }
+                    if(mode!="群聊列表") Text("本机屏蔽只影响列表，微博返回的总未读数仍会包含这些会话。长按可恢复。",Modifier.padding(12.dp),fontSize=12.sp,color=Muted)
+                }
+                if (!searching && mode=="消息") item("actions") {
+                    Category("@我的微博和评论",Icons.Default.AlternateEmail,unread.mentions) {
+                        home.notice(if(unread[InboxKind.MENTION]==0 && unread[InboxKind.MENTION_COMMENT]>0)
+                            InboxKind.MENTION_COMMENT else InboxKind.MENTION)
+                    }
+                    Category("收到的评论",Icons.Default.Sms,unread[InboxKind.COMMENTS]) { home.notice(InboxKind.COMMENTS) }
+                    Category("收到的赞",Icons.Default.Favorite,unread[InboxKind.LIKES]) { home.notice(InboxKind.LIKES) }
+                    if(unread.includeFollows && unread.follows>0) Category("新关注",Icons.Default.PersonAdd,unread.follows) {
+                        center.seenFollows();home.library(Shelf.FANS,center.account.uid,"我的粉丝")
+                    }
+                    if(center.countError && prefs[Option.UNREAD]) Text("未读数更新失败，点此重试",
+                        Modifier.fillMaxWidth().clickable { center.poll() }.padding(16.dp),color=Muted,fontSize=13.sp)
+                }
+                val results=list.rows.filter {
+                    val removed=options?.removed(it)==true
+                    val include=when(mode) {
+                        "消息" -> !removed
+                        "群聊列表" -> it.peer?.group==true && !removed
+                        else -> removed
+                    }
+                    include && (query.isEmpty() || it.actor.name.contains(query,true) || plain(it.actor.text).contains(query,true))
+                }.sortedByDescending {it.key in options?.pinned.orEmpty()}
+                items(results,key={it.key}) { row -> ConversationRow(home,row) {popup=row} }
+                if(!searching && mode=="消息") item("strangers") {
+                    Category("未关注人消息",Icons.Default.PersonOutline,unread[InboxKind.STRANGERS]) { home.notice(InboxKind.STRANGERS) }
+                }
+                item("more") {
+                    InboxFooter(home,center,list,if (searching) "没有匹配的会话" else "暂无私信",results.isEmpty())
+                }
+            }
+        }
+    }
+    BackHandler(center.visible && mode!="消息") {mode="消息"}
+    BackHandler(center.visible && searching) { endSearch() }
+}
+
+@Composable private fun ConversationRow(home: HomeModel,item: InboxItem,options:(()->Unit)?=null) {
+    val peer=item.peer ?: return
+    val a=item.actor
+    val site=remember(item.key) {MotionSite()}
+    val pinned=item.key in home.conversations?.pinned.orEmpty()
+    Row(Modifier.fillMaxWidth().height(68.dp).track(site).background(if(pinned) Tile else Color.Transparent)
+        .combinedClickable(onClick={home.chat(peer,site.frame())},onLongClick=options).padding(horizontal=16.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        if(peer.group) Avatar(a.avatar,a.name,Modifier.size(48.dp))
+        else AuthorAvatar(home,a.uid,a.name,a.avatar,Modifier.size(48.dp))
+        Column(Modifier.weight(1f).padding(start=8.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text(a.name,Modifier.weight(1f),color=Strong,fontSize=15.sp,lineHeight=21.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(date(a.created),color=Muted,fontSize=11.sp,lineHeight=16.sp)
+            }
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text(plain(a.text),Modifier.weight(1f),fontSize=13.sp,lineHeight=18.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
+                if (LocalPrefs.current[Option.UNREAD] && LocalPrefs.current[Option.DIRECT]) Counter(item.unread)
+            }
+        }
+    }
+}
+
+@Composable private fun InboxFooter(home: HomeModel,center: MessageCenter,list: InboxList,empty: String,noRows: Boolean) {
+    Column(Modifier.fillMaxWidth().padding(vertical=20.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+        if(noRows && list.loaded && !list.loading && list.error==null) Text(empty,color=Muted,fontSize=13.sp,lineHeight=18.sp)
+        when {
+            list.loading -> CircularProgressIndicator(Modifier.size(23.dp),color=Accent,strokeWidth=2.dp)
+            list.error!=null -> {
+                Text(list.error.orEmpty(),color=Muted,fontSize=13.sp,lineHeight=18.sp)
+                Row {
+                    TextButton(onClick={ center.fetch(list.kind,list.retryOlder) }) { Text("重试") }
+                    TextButton(onClick={ home.open("message/"+list.kind.web,list.kind.label) }) { Text("网页版") }
+                }
+            }
+            list.loaded && list.next!=0 -> TextButton(onClick={center.fetch(list.kind,true)}) { Text("加载更多") }
+        }
+    }
+}
+
+@Composable internal fun NoticeScreen(home: HomeModel,dest: NoticeDestination) {
+    val center=dest.center
+    val tabs=dest.categories
+    val pager=rememberPagerState(tabs.indexOf(dest.selected)) { tabs.size }
+    val scope=rememberCoroutineScope()
+    val counts=center.unread.filtered(LocalPrefs.current)
+    var gallery by remember { mutableStateOf<Preview?>(null) }
+    val visibility=LocalVisibility.current
+    val activated=remember { mutableSetOf<InboxKind>() }
+    LaunchedEffect(pager.settledPage) {
+        val selected=tabs[pager.settledPage]
+        dest.selected=selected
+        if (activated.add(selected) && (!center.lists.getValue(selected).loaded || center.unread[selected]>0 || center.server[selected]>0))
+            center.fetch(selected)
+    }
+    Column(Modifier.fillMaxSize()) {
+        TitleBar(if(tabs.size==1) tabs[0].label else "消息",LocalExit.current) {
+            ToolIcon(Icons.Default.Refresh,"刷新") { center.fetch(dest.selected) }
+            ToolIcon(Icons.Default.Settings,"消息设置") { home.settingsPage=SettingsPage.MESSAGES }
+        }
+        if (tabs.size>1) Row(Modifier.fillMaxWidth().height(46.dp).background(Toolbar)) {
+            tabs.forEachIndexed { index,kind ->
+                val chosen=pager.currentPage==index
+                Box(Modifier.fillMaxHeight().weight(1f).clickable {
+                    if(chosen) center.lists.getValue(kind).list.requestScrollToItem(0)
+                    else scope.launch { pager.animateScrollToPage(index) }
+                },contentAlignment=Alignment.Center) {
+                    Text(kind.label,fontSize=13.sp,lineHeight=18.sp,color=if(chosen) BarText else BarText.copy(.64f),maxLines=1)
+                    Counter(counts[kind],Modifier.align(Alignment.TopEnd))
+                    if(chosen) Box(Modifier.fillMaxWidth(.78f).height(2.dp).align(Alignment.BottomCenter)
+                        .background(if(LocalPalette.current.night) Accent else BarText))
+                }
+            }
+        }
+        HorizontalPager(pager,Modifier.weight(1f)) { i ->
+            val kind=tabs[i]
+            val list=center.lists.getValue(kind)
+            val rows=remember(list.rows,visibility) { list.rows.filterNot {
+                !kind.conversations && visibility.hide(it.actor)
+            } }
+            PullToRefreshBox(list.loading && list.loaded && !list.list.canScrollBackward,
+                {center.fetch(kind)},modifier=Modifier.fillMaxSize()) {
+                LazyColumn(state=list.list,modifier=Modifier.fillMaxSize()) {
+                    itemsIndexed(rows,key={ _,row -> row.key }) { index,row ->
+                        when {
+                            row.peer!=null -> Box(Modifier.background(CardBg)) { ConversationRow(home,row) }
+                            kind==InboxKind.MENTION && row.post!=null -> Column(Modifier.padding(if(LocalPrefs.current[Option.CARDS]) 10.dp else 0.dp)) {
+                                if(rows.getOrNull(index-1)?.post!=null) PostSeparator()
+                                TimelineCard(home,row.post) { gallery=it }
+                            }
+                            else -> ActivityRow(home,kind,row) { gallery=it }
+                        }
+                    }
+                    item { InboxFooter(home,center,list,"暂无${kind.label}",rows.isEmpty()) }
+                }
+            }
+        }
+    }
+    gallery?.let { Gallery(it) { gallery=null } }
+}
+
+@Composable private fun ActivityRow(home: HomeModel,kind: InboxKind,row: InboxItem,preview: (Preview)->Unit) {
+    val a=row.actor
+    val post=row.post
+    val like=kind==InboxKind.LIKES
+    val card=remember(row.key,post?.id) { CardSite(post?.id.orEmpty(),"notice-"+row.key) }
+    fun open() {
+        if (post!=null) home.showPost(post,origin=card.origin())
+        else home.open("message/"+kind.web,kind.label)
+    }
+    Column(Modifier.fillMaxWidth().padding(top=1.dp).cardSource(card).background(CardBg).clickable { open() }.padding(14.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            AuthorAvatar(home,a.uid,a.name,a.avatar,Modifier.size(40.dp))
+            Column(Modifier.weight(1f).padding(start=9.dp)) {
+                Text(a.name,fontSize=14.sp,lineHeight=20.sp,color=Strong,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(listOf(date(a.created),plain(a.source)).filter(String::isNotBlank).joinToString("  "),
+                    fontSize=11.sp,lineHeight=16.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+            if (!like && kind!=InboxKind.SENT && post!=null) TextButton(onClick={
+                home.showPost(post,origin=card.origin())
+                home.detail?.compose(Draft(Section.CHILD,a),origin=card.origin()?.visible)
+            }) { Text("回复") }
+        }
+        Text(if(like) "赞了你的微博" else plain(a.text),Modifier.padding(top=9.dp),fontSize=(LocalPrefs.current.font-1).coerceAtLeast(12).sp,
+            lineHeight=(LocalPrefs.current.font+6).sp,color=Ink)
+        if(a.photo.isNotBlank() && LocalPrefs.current[Option.SHOW_COMMENT_PHOTO])
+            SmallPhoto(a.photo,a.fullPhoto,preview)
+        if(post!=null) Row(Modifier.fillMaxWidth().padding(top=8.dp).background(Tile,RoundedCornerShape(3.dp)),
+            verticalAlignment=Alignment.CenterVertically) {
+            post.media.firstOrNull()?.let { part ->
+                AsyncImage(part.small,null,Modifier.size(62.dp),contentScale=ContentScale.Crop)
+            }
+            Text("@${post.author}  ${plain(post.html)}",Modifier.padding(10.dp),fontSize=13.sp,lineHeight=18.sp,color=Ink,
+                maxLines=2,overflow=TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable private fun SmallPhoto(small: String,full: String,preview: (Preview)->Unit) {
+    val site=remember { MotionSite() }
+    AsyncImage(small,"消息图片",Modifier.size(116.dp).track(site).clip(RoundedCornerShape(5.dp))
+        .clickable { preview(Preview(listOf(full),0,listOf(small),site.single())) },contentScale=ContentScale.Crop)
+}
+
+@Composable internal fun ChatScreen(home: HomeModel,chat: ChatModel) {
+    var gallery by remember { mutableStateOf<Preview?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    val peer=chat.peer
+    var quit by remember {mutableStateOf(false)}
+    if(quit) ConfirmAction("退出群聊","确定退出「"+chat.title+"」？此操作会改变微博上的群成员关系。",{quit=false}) {
+        home.applyChange("quit-"+peer.key,Submission("/api/groupchat/quite",mapOf("gid" to peer.id))) {
+            if(home.current===chat) home.closePost()
+            home.messages?.fetch(InboxKind.CHATS)
+            home.notify("已退出群聊")
+        }
+    }
+    val rows=chat.rows
+    val boundary=remember(rows,chat.readBoundary) { rows.indexOfFirst {it.id==chat.readBoundary} }
+    val active=LocalForeground.current
+    LaunchedEffect(active,chat.selectedLine) {
+        val id=chat.selectedLine
+        if(active && id.isNotBlank()) {
+            kotlinx.coroutines.delay(2200)
+            chat.clearSelection(id)
+        }
+    }
+    val picker=androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { if(it!=null && !chat.sending) chat.photo=it }
+    WhileReading(chat,active && home.current===chat && chat.loaded && home.page==null,10_000,immediate=false) {
+        if (chat.loaded && !chat.sending) chat.fetch(automatic=true)
+    }
+    LaunchedEffect(chat.goToLatest) {
+        if(chat.goToLatest>0 && chat.selectedLine.isEmpty()) {
+            chat.list.scrollToItem(0)
+            chat.goToLatest=0
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        TitleBar(chat.title,LocalExit.current) {
+            ToolIcon(Icons.Default.Search,"查找聊天记录") { home.chatTools(chat) }
+            ToolIcon(Icons.Default.Refresh,"刷新会话") { chat.fetch() }
+            Box {
+                ToolIcon(Icons.Default.MoreVert,"会话选项") { menu=true }
+                DropdownMenu(menu,{menu=false}) {
+                    if(boundary>0) DropdownMenuItem(text={Text("回到上次阅读位置")},onClick={menu=false;chat.locate(rows[boundary].id)})
+                    if(peer.group) {
+                        DropdownMenuItem(text={Text("群成员")},onClick={menu=false;home.chatTools(chat,true)})
+                        DropdownMenuItem(text={Text("退出群聊")},onClick={menu=false;quit=true})
+                    }
+                    if(!peer.group) DropdownMenuItem(text={Text("查看个人主页")},onClick={
+                        menu=false;home.showPerson(peer.id,peer.name,peer.face)
+                    })
+                    DropdownMenuItem(text={Text("在微博网页版打开")},onClick={menu=false;home.open(peer.web,"私信")})
+                }
+            }
+        }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f),state=chat.list,reverseLayout=true,
+            contentPadding=PaddingValues(horizontal=13.dp,vertical=8.dp)) {
+            itemsIndexed(rows,key={_,m->m.id}) { i,m ->
+                val mine=m.uid==chat.account.uid
+                val previous=rows.getOrNull(i+1)
+                if(previous==null || m.time-previous.time>=300000)
+                    Box(Modifier.fillMaxWidth().padding(vertical=10.dp),contentAlignment=Alignment.Center) {
+                        Text(date(m.time),fontSize=11.sp,lineHeight=16.sp,color=Muted)
+                    }
+                val highlight by androidx.compose.animation.animateColorAsState(
+                    if(chat.selectedLine==m.id) Accent.copy(alpha=.2f) else Color.Transparent,
+                    label="消息定位")
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(highlight).padding(vertical=7.dp),
+                    horizontalArrangement=if(mine) Arrangement.End else Arrangement.Start) {
+                    if(!mine) AuthorAvatar(home,m.uid,m.name.ifEmpty {peer.name},m.face.ifEmpty {peer.face},Modifier.size(38.dp))
+                    Column(Modifier.padding(horizontal=9.dp).fillMaxWidth(.72f),
+                        horizontalAlignment=if(mine) Alignment.End else Alignment.Start) {
+                        if(peer.group && !mine) Text(m.name,color=Muted,fontSize=11.sp,lineHeight=16.sp)
+                        if(m.photo.isNotBlank()) SmallPhoto(m.photo,m.full) { gallery=it }
+                        if(m.text.isNotBlank() || m.photo.isBlank()) Box(Modifier.clip(RoundedCornerShape(8.dp))
+                            .background(if(mine) Accent else CardBg)
+                            .clickable(enabled=m.text.isBlank()) { home.open(peer.web,"私信") }
+                            .padding(horizontal=12.dp,vertical=9.dp)) {
+                            Text(m.readable.ifBlank { "在微博查看附件" },fontSize=15.sp,lineHeight=22.sp,
+                                color=if(mine) Color.White else Ink)
+                        }
+                    }
+                    if(mine) AuthorAvatar(home,m.uid,chat.account.name,chat.account.avatar,Modifier.size(38.dp))
+                }
+                if(i==boundary && i>0) Row(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
+                    HorizontalDivider(Modifier.weight(1f),color=Tile)
+                    Text("上次读到这里",Modifier.padding(horizontal=12.dp),color=Muted,fontSize=12.sp)
+                    HorizontalDivider(Modifier.weight(1f),color=Tile)
+                }
+            }
+            item("older") {
+                Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
+                    when {
+                        chat.loading && !chat.loaded -> CircularProgressIndicator(Modifier.size(24.dp))
+                        chat.loaded && chat.rows.isEmpty() -> Text("暂无私信",color=Muted)
+                        chat.more && chat.loaded -> TextButton(enabled=!chat.loading,onClick={chat.fetch(true)}) {Text("查看更早的消息")}
+                    }
+                }
+            }
+        }
+        chat.error?.let {
+            Row(Modifier.fillMaxWidth().padding(start=14.dp),verticalAlignment=Alignment.CenterVertically) {
+                Text(it,Modifier.weight(1f),color=Muted,fontSize=13.sp)
+                TextButton(onClick=chat::retry) { Text("重试") }
+                TextButton(onClick={home.open(peer.web,"私信")}) { Text("网页版") }
+            }
+        }
+        chat.photo?.let { selected ->
+            Row(Modifier.fillMaxWidth().background(CardBg).padding(horizontal=12.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                AsyncImage(selected,"待发送图片",Modifier.size(72.dp),contentScale=ContentScale.Crop)
+                Text("发送给 "+chat.title,Modifier.weight(1f).padding(start=10.dp),fontSize=14.sp,color=Ink)
+                IconButton(onClick={chat.photo=null},enabled=!chat.sending) { Icon(Icons.Default.Close,"移除私信图片",tint=Muted) }
+            }
+        }
+        chat.sendError?.let { Text(it,Modifier.padding(12.dp),color=Ink,fontSize=13.sp) }
+        Row(Modifier.fillMaxWidth().background(CardBg).padding(start=12.dp,top=6.dp,bottom=6.dp,end=4.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            IconButton(enabled=!chat.sending,onClick={picker.launch(androidx.activity.result.PickVisualMediaRequest(
+                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))}) { Icon(Icons.Default.Image,"选择私信图片",tint=Muted) }
+            BasicTextField(chat.text,{chat.text=it},Modifier.weight(1f).background(Back,RoundedCornerShape(6.dp))
+                .padding(horizontal=12.dp,vertical=10.dp),maxLines=5,textStyle=TextStyle(color=Strong,fontSize=15.sp,lineHeight=22.sp),
+                cursorBrush=SolidColor(Aqua),enabled=!chat.sending,decorationBox={ content ->
+                    if(chat.text.isEmpty()) Text("发私信",color=Muted,fontSize=15.sp,lineHeight=22.sp)
+                    content()
+                })
+            IconButton(onClick=chat::send,enabled=(chat.text.isNotBlank() || chat.photo!=null) && !chat.sending && chat.loaded) {
+                if(chat.sending) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp)
+                else Icon(Icons.AutoMirrored.Filled.Send,"发送私信",tint=if(chat.text.isBlank() && chat.photo==null || !chat.loaded) Muted else Aqua)
+            }
+        }
+    }
+    gallery?.let { Gallery(it) { gallery=null } }
+}

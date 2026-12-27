@@ -1,0 +1,235 @@
+package dev.sharerr
+
+import android.content.Intent
+import android.text.Html
+import android.text.style.URLSpan
+import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
+import androidx.core.text.htmlEncode
+import java.net.URI
+import java.net.URLDecoder
+
+internal sealed interface ReadingTarget {
+    data class Person(val uid:String):ReadingTarget
+    data class Post(val id:String):ReadingTarget
+    data class Mention(val name:String):ReadingTarget
+    data class Topic(val title:String):ReadingTarget
+    data class Picture(val url:String):ReadingTarget
+    data class Web(val href:String,val local:Boolean):ReadingTarget
+}
+
+private val pictureExtension=Regex("""\.(?:jpe?g|png|gif|webp|avif|bmp|heic)$""",RegexOption.IGNORE_CASE)
+private val sinaRedirects=setOf("weibo.cn","www.weibo.cn","m.weibo.cn")
+private fun isImageHost(host:String)=host.endsWith(".sinaimg.cn") || host.endsWith(".sinaimg.com")
+
+// A repost can have a separate "查看图片" link per author. The mobile
+// site wraps each CDN URL in a single percent-encoded sinaurl parameter.
+private fun pictureLink(uri:URI,host:String,label:String):String? {
+    val wrapped=host in sinaRedirects && uri.rawPath.trimEnd('/')=="/sinaurl"
+    if(!wrapped && !isImageHost(host)) return null
+    val raw=if(wrapped) {
+        val field=uri.rawQuery?.split('&')?.singleOrNull { it.startsWith("u=") } ?: return null
+        runCatching { URLDecoder.decode(field.substring(2),"UTF-8") }.getOrNull() ?: return null
+    } else uri.toString()
+    val url=safeImage(raw).ifEmpty { return null }
+    val image=if(wrapped) URI(url) else uri
+    if(!isImageHost(image.host.lowercase())) return null
+    val path=image.rawPath
+    if(path.substringAfterLast('/').isEmpty()) return null
+    if(!pictureExtension.containsMatchIn(path) && !(label.trim()=="查看图片" && path.startsWith("/large/"))) return null
+    return url
+}
+
+internal fun readingTarget(url:String,label:String):ReadingTarget? {
+    val clean=url.trim()
+    if(clean.contains('\\') || clean.any { it.code<32 }) return null
+    val resolved=when {
+        clean.startsWith("//") -> "https:$clean"
+        clean.startsWith('/') -> "https://m.weibo.cn$clean"
+        else -> clean
+    }
+    val uri=runCatching { URI(resolved) }.getOrNull()
+    val host=uri?.host?.lowercase()
+    val valid=uri!=null && !host.isNullOrBlank() && uri.userInfo==null && uri.port<0 &&
+        uri.scheme?.lowercase() in setOf("https","http")
+    if(clean.isNotBlank() && !valid) return null
+    if(valid) pictureLink(uri,host,label)?.let {return ReadingTarget.Picture(it)}
+    val local=host=="m.weibo.cn"
+    if(valid && (local || host=="weibo.com" || host=="www.weibo.com")) {
+        val path=uri.rawPath.orEmpty().trimEnd('/')
+        statusId(resolved)?.let {return ReadingTarget.Post(it)}
+        if(path.startsWith("/k/") && uri.path.removePrefix("/k/").trim('/').isNotBlank()) {
+            val topic=uri.path.removePrefix("/k/").trim('/','#').take(100)
+            return ReadingTarget.Topic("#"+topic+"#")
+        }
+        Regex("""/(?:u|profile)/([0-9]{1,32})""").matchEntire(path)?.let {
+            return ReadingTarget.Person(it.groupValues[1])
+        }
+        Regex("""/(?:status|detail)/([0-9]{1,32})""").matchEntire(path)?.let {
+            return ReadingTarget.Post(it.groupValues[1])
+        }
+        if(label.startsWith('#') && label.endsWith('#') && label.length>2)
+            return ReadingTarget.Topic(label)
+        if(label.startsWith('@') && label.length>1) return ReadingTarget.Mention(label.drop(1))
+    }
+    if(valid) return ReadingTarget.Web(if(local) resolved.removePrefix("http://").removePrefix("https://").substringAfter('/',"") else resolved,local)
+    return when {
+        label.startsWith('@') && label.length>1 -> ReadingTarget.Mention(label.drop(1))
+        label.startsWith('#') && label.endsWith('#') && label.length>2 -> ReadingTarget.Topic(label)
+        else -> null
+    }
+}
+
+internal fun HomeModel.followLink(target:ReadingTarget) {
+    when(target) {
+        is ReadingTarget.Person -> showPerson(target.uid)
+        is ReadingTarget.Post -> openStatus(HOME+"detail/"+target.id)
+        is ReadingTarget.Mention -> {
+            val author=sequenceOf(detail?.post).filterNotNull().plus(timeline.posts.asSequence())
+                .flatMap { listOfNotNull(it,it.repost).asSequence() }
+                .find { it.author==target.name && it.authorId.matches(digits) }
+            if(author!=null) showPerson(author.authorId,author.author,author.avatar)
+            else search(target.name,SearchKind.USERS)
+        }
+        is ReadingTarget.Topic -> searchTopic(target.title)
+        is ReadingTarget.Picture -> linkedPhotos=Preview(listOf(target.url),0)
+        is ReadingTarget.Web -> {
+            if(!target.local && isArticleLink(target.href)) openFeature(target.href,"头条文章")
+            else if(target.local) open(target.href,"微博")
+            else {
+                val context=getApplication<android.app.Application>()
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW,target.href.toUri())
+                        .addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch(_:android.content.ActivityNotFoundException) {
+                    Toast.makeText(context,"没有可用的浏览器",Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+}
+
+private val imageTag=Regex("""<img[^>]*(?:alt|title)=["']([^"']*)["'][^>]*>""",RegexOption.IGNORE_CASE)
+private val plainLinks=Regex("""https?://[^\s，。！？、【】<>]+|#[^#\n]{1,100}#|@[\p{L}\p{N}_-]+""")
+private val faceCode=Regex("""\[[^\[\]\n]{1,28}\]""")
+private data class Tap(val start:Int,val end:Int,val target:ReadingTarget)
+
+private class InlinePictures {
+    val site=MotionSite()
+    var layout:TextLayoutResult?=null
+
+    fun preview(links:List<Tap>,clicked:Tap):Preview {
+        val bounds=site.frame()
+        val text=layout
+        val frames=mutableMapOf<Int,Rect>()
+        if(bounds!=null && text!=null) {
+            val visibleEnd=text.getLineEnd(text.lineCount-1,visibleEnd=true)
+            links.forEachIndexed { i,tap ->
+                if(tap.start>=visibleEnd) return@forEachIndexed
+                val local=text.getPathForRange(tap.start,minOf(tap.end,visibleEnd)).getBounds()
+                val frame=local.translate(bounds.topLeft).intersect(bounds)
+                if(!frame.isEmpty && frame.isFinite) frames[i]=frame
+            }
+        }
+        return Preview(links.map { (it.target as ReadingTarget.Picture).url },links.indexOf(clicked),frames=frames)
+    }
+}
+
+internal fun decodedText(html:String)=Html.fromHtml(imageTag.replace(html) {
+    it.groupValues[1].htmlEncode()
+},Html.FROM_HTML_MODE_COMPACT)
+
+@Composable internal fun Rich(
+    html:String,home:HomeModel?,modifier:Modifier=Modifier,prefix:String="",body:Boolean=false,
+    prefixUid:String="",maxLines:Int=Int.MAX_VALUE,card:Boolean=false
+) {
+    val context=LocalContext.current
+    val faces=remember(context) { readerFaces(context) }
+    val link=if(card) Aqua else TealText
+    val prefs=LocalPrefs.current
+    val highlight=LocalSearchHighlight.current
+    val (value,embedded,pictures)=remember(html,home,prefix,prefixUid,link,highlight,card) {
+        val decoded=decodedText(html)
+        val raw=decoded.toString().replace('\uFFFC',' ')
+        val startOffset=if(card) raw.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0) else 0
+        val text=prefix+raw.substring(startOffset).trimEnd()
+        val starts=prefix.length-startOffset
+        val taps=mutableListOf<Tap>()
+        fun add(start:Int,end:Int,target:ReadingTarget?) {
+            if(target!=null && start>=0 && end<=text.length && end>start &&
+                taps.none { it.start<end && start<it.end }) taps+=Tap(start,end,target)
+        }
+        if(prefixUid.matches(digits)) add(0,prefix.trimEnd().trimEnd(':','：').length,ReadingTarget.Person(prefixUid))
+        for(span in decoded.getSpans(0,decoded.length,URLSpan::class.java)) {
+            val lo=(decoded.getSpanStart(span)+starts).coerceAtLeast(prefix.length)
+            val hi=(decoded.getSpanEnd(span)+starts).coerceAtMost(text.length)
+            if(hi>lo && text.substring(lo,hi)!="全文") add(lo,hi,readingTarget(span.url.orEmpty(),text.substring(lo,hi)))
+        }
+        for(match in plainLinks.findAll(text)) {
+            val token=match.value
+            add(match.range.first,match.range.last+1,readingTarget(if(token.startsWith("http")) token else "",token))
+        }
+        val photoLinks=taps.filter { it.target is ReadingTarget.Picture }.sortedBy {it.start}
+        val pictures=if(home!=null && photoLinks.isNotEmpty()) InlinePictures() else null
+        val images=mutableMapOf<String,InlineTextContent>()
+        val style=SpanStyle(color=link,textDecoration=TextDecoration.None)
+        val styles=TextLinkStyles(style=style,focusedStyle=style,hoveredStyle=style,pressedStyle=style)
+        val result=buildAnnotatedString {
+            var offset=0
+            for(match in faceCode.findAll(text)) {
+                val face=faces.weibo[match.value] ?: continue
+                append(text.substring(offset,match.range.first))
+                images.getOrPut(face.text) {
+                    InlineTextContent(Placeholder(1.18.em,1.18.em,PlaceholderVerticalAlign.TextCenter)) {
+                        Image(painterResource(face.image),null)
+                    }
+                }
+                appendInlineContent(face.text,face.text)
+                offset=match.range.last+1
+            }
+            append(text.substring(offset))
+            if(prefix.isNotEmpty()) addStyle(SpanStyle(color=link),0,prefix.length)
+            if(highlight.isNotBlank()) {
+                var at=text.indexOf(highlight,ignoreCase=true)
+                while(at>=0) {
+                    addStyle(SpanStyle(color=link,fontWeight=FontWeight.Medium),at,at+highlight.length)
+                    at=text.indexOf(highlight,at+highlight.length,ignoreCase=true)
+                }
+            }
+            if(text.endsWith("全文")) addStyle(SpanStyle(color=link),text.length-2,text.length)
+            for(tap in taps) {
+                if(home==null) addStyle(style,tap.start,tap.end)
+                else addLink(LinkAnnotation.Clickable("link-"+tap.start,styles) {
+                    if(pictures!=null && tap.target is ReadingTarget.Picture) home.linkedPhotos=pictures.preview(photoLinks,tap)
+                    else home.followLink(tap.target)
+                },tap.start,tap.end)
+            }
+        }
+        Triple(result,images,pictures)
+    }
+    if(value.isNotEmpty()) Text(value,if(pictures!=null) modifier.track(pictures.site) else modifier,
+        onTextLayout={ pictures?.layout=it },
+        color=Ink,fontSize=(prefs.font-if(body) .45f else 1.4f).sp,
+        lineHeight=(prefs.font+if(body) 10.5f+prefs.gap else 6.5f+prefs.gap).sp,inlineContent=embedded,
+        maxLines=maxLines,overflow=TextOverflow.Ellipsis)
+}
+
+private var faceTable:Faces?=null
+internal fun readerFaces(context:android.content.Context):Faces=
+    faceTable ?: Faces(context.applicationContext).also { faceTable=it }
+
