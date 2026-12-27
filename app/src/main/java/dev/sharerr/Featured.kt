@@ -74,9 +74,13 @@ internal class StoryPage(val videos:Boolean):Destination {
         TopicTag(home,f)
         return
     }
+    val target=remember(f) {readingTarget(f.link,"")}
     val site=remember(f) {MotionSite()}
     Row(Modifier.fillMaxWidth().padding(top=8.dp).track(site).clip(RoundedCornerShape(4.dp)).background(Tile)
-        .clickable {home.read(f,post.author,site.frame())}.heightIn(min=70.dp),verticalAlignment=Alignment.CenterVertically) {
+        .clickable {
+            if(target is ReadingTarget.Short || target is ReadingTarget.Video) home.followLink(target)
+            else home.read(f,post.author,site.frame())
+        }.heightIn(min=70.dp),verticalAlignment=Alignment.CenterVertically) {
         if(f.cover.isNotEmpty()) {
             val slot=firstScreenImage(f.cover)
             AsyncImage(feedImageModel(f.cover,slot),null,Modifier.size(82.dp).then(slot?.position ?: Modifier),contentScale=ContentScale.Crop,
@@ -219,7 +223,7 @@ private data class StoryItem(val post:Post,val index:Int,val item:Attachment)
                         else {
                             val pics=post.media.filterNot {it.video}
                             photo=Preview(pics.map {it.large},row.index,pics.map {it.small},
-                                site.frame()?.let {mapOf(row.index to it)}.orEmpty())
+                                site.frame()?.let {mapOf(row.index to it)}.orEmpty(),batch=true)
                         }
                     },contentScale=ContentScale.Fit)
                 if(part.video) IconButton(onClick={launches.cover=site.frame();home.play(post,row.index)},

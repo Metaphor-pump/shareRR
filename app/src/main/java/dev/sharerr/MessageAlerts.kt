@@ -41,6 +41,9 @@ import kotlinx.coroutines.*
     val ready=(home.verified || (home.firstFeed.presented && home.issue==null)) &&
         c!=null && home.page==null && !home.managing
     WhileReading(c,ready && prefs[Option.UNREAD],60_000,immediate=home.verified) { c?.poll() }
+    if(home.live) LaunchedEffect(home.user,prefs[Option.FEED_UPDATES]) {
+        scheduleFeedChecks(context,home.user!=null && prefs[Option.FEED_UPDATES])
+    }
     if (home.live) LaunchedEffect(c,prefs) {
         MessageAlerts.schedule(context,c!=null && prefs[Option.UNREAD] && prefs[Option.SYSTEM_ALERTS],prefs)
         if (c!=null) MessageAlerts.show(context,c.account,prefs,c.unread)

@@ -48,7 +48,7 @@ import kotlinx.coroutines.*
 data class Preview(val photos: List<String>, val index: Int, val thumbnails: List<String> = photos,
                    val frames: Map<Int,Rect> = emptyMap(),val round: Boolean=false,
                    val placeholders: Map<Int,androidx.compose.ui.graphics.painter.Painter> = emptyMap(),
-                   val overflow: Rect? = null) {
+                   val overflow: Rect? = null,val batch:Boolean=false) {
     // Offscreen album items return to the opener. Hidden media in a grid belongs
     // to the last tile, even when the tile itself shows a video.
     internal fun target(page:Int,w:Float,h:Float):Rect? {
@@ -90,9 +90,8 @@ private fun Modifier.photoFlight(from: Rect?, progress: Float, aspect: Float, ro
     val context = LocalContext.current
     val prefs=LocalPrefs.current
     val scope = rememberCoroutineScope()
-    val save=rememberMediaSave(SaveKind.IMAGE) { target,url ->
-        MediaDownloads.enqueue(context,target,url)
-    }
+    val save=rememberAlbumSave()
+    var picking by remember { mutableStateOf(false) }
     val flight=remember { DetailMotion(value.frames.isEmpty() && value.overflow==null) }
     val currentClose by rememberUpdatedState(close)
     fun dismiss() {
@@ -261,7 +260,11 @@ private fun Modifier.photoFlight(from: Rect?, progress: Float, aspect: Float, ro
                         }
                         ActionListItem("保存原图",ready && !fallback) {
                             actions=false
-                            save(url)
+                            save(listOf(url))
+                        }
+                        if(value.batch && value.photos.size>1) {
+                            ActionListItem("保存全部原图（${value.photos.size}）",!sharing) { actions=false;save(value.photos) }
+                            ActionListItem("选择图片保存",!sharing) { actions=false;picking=true }
                         }
                         if(!fallback) ActionListItem("重新加载原图",!sharing) { actions=false;retry() }
                     }
@@ -272,4 +275,5 @@ private fun Modifier.photoFlight(from: Rect?, progress: Float, aspect: Float, ro
                 .padding(horizontal=9.dp,vertical=2.dp),fontSize=14.sp,color=Color.White)
         }
     }
+    if(picking) SelectPhotos(value.photos,value.thumbnails,{picking=false},save)
 }

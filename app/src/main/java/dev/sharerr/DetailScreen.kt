@@ -64,6 +64,10 @@ private val DetailTabs = listOf(Section.REPOST,Section.COMMENT,Section.LIKE)
     val thread = floor ?: model.current
     val list = thread.list
     val post = model.post
+    val album=remember(post) { post.album() }
+    val saveAlbum=rememberAlbumSave()
+    var picking by remember { mutableStateOf(false) }
+    if(picking) SelectPhotos(album,post.pics+post.repost?.pics.orEmpty(),{picking=false},saveAlbum)
     val scope = rememberCoroutineScope()
     var preview by remember { mutableStateOf<Preview?>(null) }
     var menu by remember { mutableStateOf(false) }
@@ -219,6 +223,8 @@ private val DetailTabs = listOf(Section.REPOST,Section.COMMENT,Section.LIKE)
                         DropdownMenuItem(text={Text(if(post.favorited) "取消收藏" else "收藏微博")},onClick={menu=false;home.favorite(post)})
                         DropdownMenuItem(text={Text("复制正文")},onClick={menu=false;copy(plain(post.html))})
                         DropdownMenuItem(text={Text("复制链接")},onClick={menu=false;copy("${HOME}detail/${post.id}")})
+                        if(album.isNotEmpty()) DropdownMenuItem(text={Text("保存全部原图（${album.size}）")},onClick={menu=false;saveAlbum(album)})
+                        if(album.size>1) DropdownMenuItem(text={Text("选择图片保存")},onClick={menu=false;picking=true})
                         DropdownMenuItem(text={Text("生成长图")},onClick={menu=false;poster=true})
                         if(LocalPrefs.current[Option.QUICK_REPOST]) DropdownMenuItem(text={Text("快转")},onClick={menu=false;quick=true})
                         if(post.canEdit && post.authorId==home.user?.uid) DropdownMenuItem(text={Text("编辑微博")},onClick={menu=false;model.editPost()})

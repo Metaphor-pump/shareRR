@@ -99,7 +99,7 @@ internal fun imageCacheSize(context: Context, clear: Boolean): Long {
         val frames=items.take(9).withIndex().filterNot {it.value.video}.mapIndexedNotNull { i, item ->
             sites[item.index].frame()?.let {i to it}
         }.toMap()
-        preview(Preview(photos.map { it.large },index,photos.map { it.small },frames,placeholders=rendered.toMap(),overflow=overflowSite?.frame()))
+        preview(Preview(photos.map { it.large },index,photos.map { it.small },frames,placeholders=rendered.toMap(),overflow=overflowSite?.frame(),batch=true))
     }
     if(chooser) AlertDialog(onDismissRequest={chooser=false},confirmButton={},text={
         val before=items.take(8).count { it.video }

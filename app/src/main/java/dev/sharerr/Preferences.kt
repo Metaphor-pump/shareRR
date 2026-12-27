@@ -14,7 +14,7 @@ enum class Option(val initial: Boolean = false) {
     AVATARS(true), BADGES(true), CARDS(true), ACTIONS(true), SOURCE(true),
     // Read and round-trip old style keys. Rendering no longer depends on them.
     BOLD(true), INDENT, DIVIDERS,
-    THEMED_NAMES, PRELOAD(true), SHOW_MEDIA(true),
+    THEMED_NAMES, FEED_UPDATES(true), PRELOAD(true), SHOW_MEDIA(true),
     SHOW_COMMENT_PHOTO(true), DIM_IMAGES(true), TAP_CLOSE(true), DRAG_CLOSE(true), ORIGINAL(true),
     MOVIE_MUTED(true), PLAY_NEXT(true), FAB_LEFT, HIDE_NAV(true), SWIPE_BACK(true),
     FILTER(true), HIDE_REPOSTS, FILTER_QUOTED(true), FILTER_COMMENTS(true), FILTER_PROFILES(true),

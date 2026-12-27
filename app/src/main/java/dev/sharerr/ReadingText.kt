@@ -28,6 +28,8 @@ import java.net.URI
 import java.net.URLDecoder
 
 internal sealed interface ReadingTarget {
+    data class Short(val url:String):ReadingTarget
+    data class Video(val url:String,val key:String):ReadingTarget
     data class Group(val info:ChatGroupLink):ReadingTarget
     data class Person(val uid:String):ReadingTarget
     data class Post(val id:String):ReadingTarget
@@ -75,7 +77,14 @@ internal fun readingTarget(url:String,label:String):ReadingTarget? {
     val valid=uri!=null && !host.isNullOrBlank() && uri.userInfo==null && uri.port<0 &&
         uri.scheme?.lowercase() in setOf("https","http")
     if(clean.isNotBlank() && !valid) return null
-    if(valid) pictureLink(uri,host,label)?.let {return ReadingTarget.Picture(it)}
+    if(valid) {
+        uri.shortAddress()?.let { return ReadingTarget.Short(it) }
+        uri.videoKey()?.let { return ReadingTarget.Video("https:"+resolved.substringAfter(':'),it) }
+        pictureLink(uri,host,label)?.let {return ReadingTarget.Picture(it)}
+        uri.redirectTarget()?.let { raw ->
+            runCatching { URI(raw).shortAddress() }.getOrNull()?.let { return ReadingTarget.Short(it) }
+        }
+    }
     val local=host=="m.weibo.cn"
     if(valid && (local || host=="weibo.com" || host=="www.weibo.com")) {
         val path=uri.rawPath.orEmpty().trimEnd('/')
@@ -104,6 +113,14 @@ internal fun readingTarget(url:String,label:String):ReadingTarget? {
 
 internal fun HomeModel.followLink(target:ReadingTarget) {
     when(target) {
+        is ReadingTarget.Short -> expandShort(target.url)
+        is ReadingTarget.Video -> {
+            val match=(sequenceOf(detail?.post)+timeline.posts.asSequence()).filterNotNull()
+                .flatMap {sequenceOf(it,it.repost).filterNotNull()}.map { post ->
+                    post to post.media.filter { it.video }.indexOfFirst { it.key==target.key }
+                }.firstOrNull { it.second>=0 }
+            if(match!=null) play(match.first,match.second) else openFeature(target.url,"微博视频")
+        }
         is ReadingTarget.Group -> showChatGroup(target.info)
         is ReadingTarget.Person -> showPerson(target.uid)
         is ReadingTarget.Post -> openStatus(HOME+"detail/"+target.id)
@@ -179,14 +196,14 @@ internal fun videoSuffixStart(text:String,start:Int,end:Int,url:String):Int? {
 
 @Composable internal fun Rich(
     html:String,home:HomeModel?,modifier:Modifier=Modifier,prefix:String="",body:Boolean=false,
-    prefixUid:String="",maxLines:Int=Int.MAX_VALUE,card:Boolean=false,singleVideo:Boolean=false
+    prefixUid:String="",maxLines:Int=Int.MAX_VALUE,card:Boolean=false,singleVideo:Boolean=false,mine:Boolean=false
 ) {
     val context=LocalContext.current
     val faces=remember(context) { readerFaces(context) }
-    val link=if(card) Aqua else TealText
+    val link=if(mine) androidx.compose.ui.graphics.Color.White else if(card) Aqua else TealText
     val prefs=LocalPrefs.current
     val highlight=LocalSearchHighlight.current
-    val (value,embedded,pictures)=remember(html,home,prefix,prefixUid,link,highlight,card,singleVideo) {
+    val (value,embedded,pictures)=remember(html,home,prefix,prefixUid,link,highlight,card,singleVideo,mine) {
         val decoded=decodedText(html)
         val spans=decoded.getSpans(0,decoded.length,URLSpan::class.java)
         val source=decoded.toString().replace('\uFFFC',' ')
@@ -209,8 +226,8 @@ internal fun videoSuffixStart(text:String,start:Int,end:Int,url:String):Int? {
             if(hi>lo && text.substring(lo,hi)!="全文") add(lo,hi,readingTarget(span.url.orEmpty(),text.substring(lo,hi)))
         }
         for(match in plainLinks.findAll(text)) {
-            val token=match.value
-            add(match.range.first,match.range.last+1,readingTarget(if(token.startsWith("http")) token else "",token))
+            val token=if(match.value.startsWith("http")) match.value.trimEnd('.',',',';',')','）','」','』','”') else match.value
+            add(match.range.first,match.range.first+token.length,readingTarget(if(token.startsWith("http")) token else "",token))
         }
         val groupIcons=taps.filter { it.target is ReadingTarget.Group }.map { it.start }.sorted()
         // Replace the mobile site's inline pictogram or a space without shifting subsequent links.
@@ -218,7 +235,7 @@ internal fun videoSuffixStart(text:String,start:Int,end:Int,url:String):Int? {
         val photoLinks=taps.filter { it.target is ReadingTarget.Picture }.sortedBy {it.start}
         val pictures=if(home!=null && photoLinks.isNotEmpty()) InlinePictures() else null
         val images=mutableMapOf<String,InlineTextContent>()
-        val style=SpanStyle(color=link,textDecoration=TextDecoration.None)
+        val style=SpanStyle(color=link,textDecoration=if(mine) TextDecoration.Underline else TextDecoration.None)
         val styles=TextLinkStyles(style=style,focusedStyle=style,hoveredStyle=style,pressedStyle=style)
         val result=buildAnnotatedString {
             var offset=0
@@ -268,7 +285,7 @@ internal fun videoSuffixStart(text:String,start:Int,end:Int,url:String):Int? {
     }
     if(value.isNotEmpty()) Text(value,if(pictures!=null) modifier.track(pictures.site) else modifier,
         onTextLayout={ pictures?.layout=it },
-        color=Ink,fontSize=(prefs.font-if(body) .45f else 1.4f).sp,
+        color=if(mine) androidx.compose.ui.graphics.Color.White else Ink,fontSize=(prefs.font-if(body) .45f else 1.4f).sp,
         lineHeight=(prefs.font+if(body) 10.5f+prefs.gap else 6.5f+prefs.gap).sp,inlineContent=embedded,
         maxLines=maxLines,overflow=TextOverflow.Ellipsis)
 }

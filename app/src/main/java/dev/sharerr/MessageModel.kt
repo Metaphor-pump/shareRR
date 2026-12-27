@@ -28,9 +28,25 @@ class MessageCenter(val account: Account, private val api: MessageApi, owner: Co
                     private val changed: (Unread)->Unit) {
     private val jobs=owner.child()
     val lists=InboxKind.entries.associateWith { InboxList(it) }
+    internal val rooms=InboxList(InboxKind.CHATS)
+    internal fun fetchRooms() {
+        if(rooms.loading) return
+        rooms.loading=true
+        rooms.error=null
+        jobs.launch {
+            try {
+                val joined=api.groupsForChat(account)
+                ensureActive()
+                rooms.merge(InboxPage(joined,false),1)
+            } catch(c:CancellationException) { throw c }
+            catch(_:Exception) { rooms.error="群列表获取失败，暂时显示已加载的群" }
+            finally { rooms.loading=false }
+        }
+    }
     private val openedGroups=mutableSetOf<String>()
     internal fun leftGroup(peer:ChatPeer) {
         openedGroups.remove(peer.key)
+        rooms.rows=rooms.rows.filterNot { it.key==peer.key }
         chats.rows=chats.rows.filterNot { it.key==peer.key }
         groupApplications.remove(peer.id)
     }
@@ -181,6 +197,31 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
     var photo by mutableStateOf<android.net.Uri?>(null)
     var sending by mutableStateOf(false)
     var sendError by mutableStateOf<String?>(null)
+    internal var reply by mutableStateOf<ChatLine?>(null)
+    internal var recalling by mutableStateOf<String?>(null)
+        private set
+    internal var recallNotice by mutableStateOf<String?>(null)
+    private val recalled=mutableSetOf<String>()
+    internal fun canRecall(line:ChatLine)=line.uid==account.uid && line.id !in recalled && line.id!="0"
+    private fun ChatLine.withdrawn()=copy(text="你撤回了一条消息",photo="",full="")
+    internal fun recall(line:ChatLine) {
+        if(recalling!=null || !canRecall(line) || line !in rows) return
+        recalling=line.id
+        recallNotice=null
+        jobs.launch {
+            try {
+                api.recall(account,peer,line)
+                ensureActive()
+                recalled.add(line.id)
+                if(reply?.id==line.id) reply=null
+                rows=rows.map { if(it.id==line.id) it.withdrawn() else it }
+                received(rows.firstOrNull())
+            } catch(c:CancellationException) { throw c }
+            catch(e:Exception) {
+                recallNotice=if(e is RemoteIssue && e.kind!=RemoteIssue.Kind.FORMAT) e.message else "未确认撤回结果，请刷新后核对"
+            } finally { recalling=null }
+        }
+    }
     var goToLatest by mutableIntStateOf(0)
     var participants by mutableStateOf(emptyList<ChatParticipant>())
         private set
@@ -213,7 +254,7 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
             if(!older) participants.forEach(::add)
             participants=people.values.toList()
         }
-        val incoming=page.newestFirst
+        val incoming=page.newestFirst.map { if(it.id in recalled) it.withdrawn() else it }
         val merged=when {
             older -> rows+incoming
             peer.group && rows.firstOrNull()?.id!=serverCursor && rows.isNotEmpty() -> {
@@ -274,9 +315,11 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
     }
     fun retry() = fetch(retryHistory)
     fun send() {
-        val content=text.trim()
+        val draft=text.trim()
         val selected=photo
-        if(!loaded || sending || (content.isEmpty() && selected==null)) return
+        if(!loaded || sending || (draft.isEmpty() && selected==null)) return
+        val quoted=reply
+        val content=if(quoted==null) draft else quoted.quote()+"\n"+draft
         sending=true
         sendError=null
         jobs.launch {
@@ -290,7 +333,8 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
                 if(receipt!=null && rows.none { it.id==receipt.id })
                     merge(ChatPage(title,listOf(receipt)),false)
                 if(photo==selected) photo=null
-                if(text.trim()==content) text=""
+                if(text.trim()==draft) text=""
+                if(reply==quoted) reply=null
                 if(loading) refreshPending=true else fetch()
             } catch(c: CancellationException) { throw c }
             catch (e: Exception) {

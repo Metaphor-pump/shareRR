@@ -32,14 +32,19 @@ import androidx.work.WorkManager
 }
 
 @Composable internal fun rememberMediaSave(kind:SaveKind,save:(SaveTarget,String)->Unit):(String)->Unit {
+    val sources=rememberSaveSources(kind) { target,urls -> save(target,urls.single()) }
+    return { sources(listOf(it)) }
+}
+
+@Composable internal fun rememberSaveSources(kind:SaveKind,save:(SaveTarget,List<String>)->Unit):(List<String>)->Unit {
     val context=LocalContext.current
     val store=LocalReaderStore.current ?: remember(context) { PreferenceStore(context) }
-    var pending by rememberSaveable { mutableStateOf("") }
+    var pending by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     val pick=folderPicker(store,kind) { save(it,pending) }
     return { source ->
         val target=kind.target(store.config)
         if(Build.VERSION.SDK_INT<29 && target.tree.isEmpty()) {
-            pending=source
+            pending=ArrayList(source)
             pick()
         } else save(target,source)
     }

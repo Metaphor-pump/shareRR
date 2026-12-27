@@ -2526,6 +2526,95 @@ class DetailDeviceTest {
         }
     }
 
+    @Test fun stagedFeedAndPhotoSelection() {
+        val store=LocalStore(inst.targetContext,"test-$profile")
+        store.saveAccounts(listOf(account),account.uid)
+        val initial=Timeline((0..14).map { post.copy(id=(999-it).toString(),html="旧微博$it") },"984")
+        store.save(profile,initial)
+        store.anchor(account.uid,Group.ALL,Anchor("995",12))
+        val fresh=post.copy(id="1000",html="新增内容")
+        store.stage(account,Group.ALL,initial,Page(listOf(fresh)+initial.posts.take(2),"998"))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var model:HomeModel
+            try {
+                scenario.onActivity { activity ->
+                    model=HomeModel(activity.application,api,store,api,api)
+                    activity.setContent { ReaderTheme(model.settings) { ShareApp(model) } }
+                }
+                bounds("有 1 条新微博")
+                val top=bounds("旧微博4").top
+                tap("有 1 条新微博")
+                bounds("新增内容")
+                tap("回到上次阅读")
+                SystemClock.sleep(400)
+                assertEquals(top.toFloat(),bounds("旧微博4").top.toFloat(),3f)
+                var saved=listOf<String>()
+                scenario.onActivity { activity ->
+                    val urls=listOf("one","two","three")
+                    activity.setContent { ReaderTheme(model.settings) {
+                        SelectPhotos(urls,urls,{}, {saved=it})
+                    } }
+                }
+                tap("第2张图片")
+                tap("保存（2）")
+                scenario.onActivity { assertEquals(listOf("one","three"),saved) }
+            } finally {
+                store.discard(account)
+                store.saveAccounts(emptyList(),"")
+            }
+        }
+    }
+
+    @Test fun chatLinksAndRecallRequireExplicitAction() {
+        val store=LocalStore(inst.targetContext,"test-$profile")
+        store.saveAccounts(listOf(account),account.uid)
+        var recalls=0
+        val mine=ChatLine("51234",account.uid,account.name,"","模拟撤回",1)
+        val mock=object:MessageApi {
+            override suspend fun unread(account:Account)=Unread()
+            override suspend fun inbox(account:Account,kind:InboxKind,page:Int)=InboxPage(emptyList(),false)
+            override suspend fun chat(account:Account,peer:ChatPeer,before:String,since:String)=
+                ChatPage("测试群",listOf(mine,ChatLine("1234","91","作者","","https://m.weibo.cn/detail/999",2)))
+            override suspend fun send(account:Account,peer:ChatPeer,text:String)=error("禁止发送")
+            override suspend fun recall(account:Account,peer:ChatPeer,line:ChatLine) {
+                assertTrue(peer.group)
+                assertEquals(mine,line)
+                recalls++
+            }
+            override fun close() {}
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var model:HomeModel
+            try {
+                scenario.onActivity { activity ->
+                    model=HomeModel(activity.application,api,store,api,api,mock)
+                    activity.setContent { ReaderTheme(model.settings) { ShareApp(model) } }
+                }
+                bounds("正文摘要")
+                scenario.onActivity { model.chat(ChatPeer("89123","测试群",group=true)) }
+                bounds("模拟撤回")
+                SystemClock.sleep(500)
+                tap("https://m.weibo.cn/detail/999")
+                bounds("完整正文")
+                tap("返回",exact=true)
+                bounds("模拟撤回")
+                SystemClock.sleep(500)
+                tap("模拟撤回",750)
+                tap("撤回",exact=true)
+                tap("取消",exact=true)
+                scenario.onActivity { assertEquals(0,recalls) }
+                tap("模拟撤回",750)
+                tap("撤回",exact=true)
+                tap("确认",exact=true)
+                bounds("你撤回了一条消息")
+                scenario.onActivity { assertEquals(1,recalls) }
+            } finally {
+                store.discard(account)
+                store.saveAccounts(emptyList(),"")
+            }
+        }
+    }
+
     @Test fun nativeInboxAndChat() {
         val store=LocalStore(inst.targetContext,"test-$profile")
         store.saveAccounts(listOf(account),account.uid)
@@ -2533,6 +2622,8 @@ class DetailDeviceTest {
         var sent=0
         var photoCalls=0
         val mock=object: MessageApi {
+            override suspend fun groupsForChat(account:Account)=joinedGroups(
+                JSONObject("""{"join_groups":[{"id":"5120000000000001","name":"独立模拟群"}]}"""))
             override suspend fun sendPhoto(account:Account,peer:ChatPeer,photo:android.net.Uri,caption:String) {
                 assertEquals("91",peer.id)
                 assertEquals("带图",caption)
@@ -2574,6 +2665,10 @@ class DetailDeviceTest {
                 assertTrue(summary.height()<category.height())
                 scenario.onActivity { assertEquals(listOf(InboxKind.CHATS),requests) }
                 tap("消息选项")
+                tap("群聊列表")
+                bounds("独立模拟群")
+                tap("全部会话")
+                tap("消息选项")
                 tap("清除本地未读提示")
                 tap("消息选项")
                 tap("核对微博未读")
@@ -2610,6 +2705,18 @@ class DetailDeviceTest {
                 tap("返回")
                 tap("会话摘要")
                 bounds("第一条私信")
+                SystemClock.sleep(450)
+                tap("第一条私信",750)
+                bounds("复制",exact=true)
+                tap("引用回复")
+                bounds("引用将作为文字发送")
+                tap("取消引用")
+                scenario.onActivity { activity ->
+                    assertNull((model.current as ChatModel).reply)
+                    activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                        .hideSoftInputFromWindow(activity.window.decorView.windowToken,0)
+                }
+                SystemClock.sleep(400)
                 scenario.onActivity {
                     val chat=model.current as ChatModel
                     assertNotNull(chat.origin)

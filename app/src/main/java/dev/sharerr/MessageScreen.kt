@@ -53,9 +53,11 @@ import kotlinx.coroutines.launch
 }
 
 @Composable internal fun MessageHome(home: HomeModel, center: MessageCenter, modifier: Modifier, drawer: ()->Unit) {
-    val list=center.chats
     val options=center.options
     var mode by remember {mutableStateOf("消息")}
+    val groups=mode=="群聊列表"
+    val list=if(groups) center.rooms else center.chats
+    LaunchedEffect(center,groups) { if(groups) center.fetchRooms() }
     var popup by remember {mutableStateOf<InboxItem?>(null)}
     popup?.let { ChatOptions(home,it) {popup=null} }
     val prefs=LocalPrefs.current
@@ -67,7 +69,7 @@ import kotlinx.coroutines.launch
     val focus=remember { FocusRequester() }
     fun endSearch() { searching=false; search="" }
     fun startSearch() { searching=true; list.list.requestScrollToItem(0) }
-    fun refresh() { center.fetch(InboxKind.CHATS); if(prefs[Option.UNREAD]) center.poll() }
+    fun refresh() { if(groups) center.fetchRooms() else center.fetch(InboxKind.CHATS); if(prefs[Option.UNREAD]) center.poll() }
     // The pager may compose this page during a cancelled swipe. Only selecting the tab
     // starts the first request after a tap or a committed page change.
     Column(modifier.fillMaxWidth()) {
@@ -90,7 +92,7 @@ import kotlinx.coroutines.launch
                         menu=false;center.seenFollows();home.library(Shelf.FANS,center.account.uid,"我的粉丝")
                     })
                     for(label in listOf("消息","群聊列表","已屏蔽和删除的会话")) if(label!=mode)
-                        DropdownMenuItem(text={Text(label)},onClick={menu=false;mode=label;list.list.requestScrollToItem(0)})
+                        DropdownMenuItem(text={Text(label)},onClick={menu=false;mode=label;if(label!="群聊列表") center.chats.list.requestScrollToItem(0)})
                     DropdownMenuItem(text={Text("消息设置")},onClick={menu=false;home.settingsPage=SettingsPage.MESSAGES})
                     DropdownMenuItem(text={Text("在微博网页版打开")},onClick={menu=false;home.open("message","消息")})
                 }
@@ -142,7 +144,12 @@ import kotlinx.coroutines.launch
                     if(center.countError && prefs[Option.UNREAD]) Text("未读数更新失败，点此重试",
                         Modifier.fillMaxWidth().clickable { center.poll() }.padding(16.dp),color=Muted,fontSize=13.sp)
                 }
-                val results=list.rows.filter {
+                val source=when {
+                    !groups -> list.rows
+                    !list.loaded && list.error!=null -> center.chats.rows.filter { it.peer?.group==true }
+                    else -> groupDirectory(list.rows,center.chats.rows)
+                }
+                val results=source.filter {
                     val removed=options?.removed(it)==true
                     val include=when(mode) {
                         "消息" -> !removed
@@ -156,7 +163,11 @@ import kotlinx.coroutines.launch
                     Category("未关注人消息",Icons.Default.PersonOutline,unread[InboxKind.STRANGERS]) { home.notice(InboxKind.STRANGERS) }
                 }
                 item("more") {
-                    InboxFooter(home,center,list,if (searching) "没有匹配的会话" else "暂无私信",results.isEmpty())
+                    InboxFooter(home,center,list,when {
+                        searching -> "没有匹配的会话"
+                        groups -> "暂无已加入的群聊"
+                        else -> "暂无私信"
+                    },results.isEmpty())
                 }
             }
         }
@@ -179,7 +190,7 @@ import kotlinx.coroutines.launch
         Column(Modifier.weight(1f).padding(start=8.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Text(a.name,Modifier.weight(1f),color=Strong,fontSize=15.sp,lineHeight=21.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                Text(date(a.created),color=Muted,fontSize=11.sp,lineHeight=16.sp)
+                if(a.created>0) Text(date(a.created),color=Muted,fontSize=11.sp,lineHeight=16.sp)
             }
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Text(plain(a.text),Modifier.weight(1f),fontSize=13.sp,lineHeight=18.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -197,7 +208,7 @@ import kotlinx.coroutines.launch
             list.error!=null -> {
                 Text(list.error.orEmpty(),color=Muted,fontSize=13.sp,lineHeight=18.sp)
                 Row {
-                    TextButton(onClick={ center.fetch(list.kind,list.retryOlder) }) { Text("重试") }
+                    TextButton(onClick={ if(list===center.rooms) center.fetchRooms() else center.fetch(list.kind,list.retryOlder) }) { Text("重试") }
                     TextButton(onClick={ home.open("message/"+list.kind.web,list.kind.label) }) { Text("网页版") }
                 }
             }
@@ -304,10 +315,10 @@ import kotlinx.coroutines.launch
     }
 }
 
-@Composable private fun SmallPhoto(small: String,full: String,preview: (Preview)->Unit) {
+@Composable private fun SmallPhoto(small: String,full: String,preview: (Preview)->Unit,hold:(()->Unit)?=null) {
     val site=remember { MotionSite() }
     AsyncImage(small,"消息图片",Modifier.size(116.dp).track(site).clip(RoundedCornerShape(5.dp))
-        .clickable { preview(Preview(listOf(full),0,listOf(small),site.single())) },contentScale=ContentScale.Crop)
+        .combinedClickable(onLongClick=hold,onClick={ preview(Preview(listOf(full),0,listOf(small),site.single())) }),contentScale=ContentScale.Crop)
 }
 
 @Composable internal fun ChatScreen(home: HomeModel,chat: ChatModel) {
@@ -322,6 +333,34 @@ import kotlinx.coroutines.launch
             home.messages?.fetch(InboxKind.CHATS)
             home.notify("已退出群聊")
         }
+    }
+    var actions by remember(chat) { mutableStateOf<ChatLine?>(null) }
+    var withdraw by remember(chat) { mutableStateOf<ChatLine?>(null) }
+    val context=androidx.compose.ui.platform.LocalContext.current
+    val composer=remember { FocusRequester() }
+    actions?.let { line ->
+        ActionListDialog({actions=null}) {
+            ActionListItem("引用回复",!chat.sending) {
+                actions=null
+                chat.reply=line
+                composer.requestFocus()
+            }
+            if(line.readable.isNotBlank()) ActionListItem("复制") {
+                actions=null
+                context.getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("消息",line.readable))
+                if(android.os.Build.VERSION.SDK_INT<33) home.notify("已复制")
+            }
+            if(chat.canRecall(line)) ActionListItem("撤回",chat.recalling==null) { actions=null;withdraw=line }
+        }
+    }
+    withdraw?.let { line ->
+        ConfirmAction("撤回消息","确定撤回这条消息？\n"+line.readable.ifBlank { "[图片]" }.take(100),{withdraw=null}) {
+            chat.recall(line)
+        }
+    }
+    LaunchedEffect(chat.recallNotice) {
+        chat.recallNotice?.let { home.notify(it);chat.recallNotice=null }
     }
     val rows=chat.rows
     val boundary=remember(rows,chat.readBoundary) { rows.indexOfFirst {it.id==chat.readBoundary} }
@@ -381,13 +420,13 @@ import kotlinx.coroutines.launch
                     Column(Modifier.padding(horizontal=9.dp).fillMaxWidth(.72f),
                         horizontalAlignment=if(mine) Alignment.End else Alignment.Start) {
                         if(peer.group && !mine) Text(m.name,color=Muted,fontSize=11.sp,lineHeight=16.sp)
-                        if(m.photo.isNotBlank()) SmallPhoto(m.photo,m.full) { gallery=it }
+                        if(m.photo.isNotBlank()) SmallPhoto(m.photo,m.full,{gallery=it},{actions=m})
                         if(m.text.isNotBlank() || m.photo.isBlank()) Box(Modifier.clip(RoundedCornerShape(8.dp))
                             .background(if(mine) Accent else CardBg)
-                            .clickable(enabled=m.text.isBlank()) { home.open(peer.web,"私信") }
-                            .padding(horizontal=12.dp,vertical=9.dp)) {
-                            Text(m.readable.ifBlank { "在微博查看附件" },fontSize=15.sp,lineHeight=22.sp,
-                                color=if(mine) Color.White else Ink)
+                            .combinedClickable(onLongClick={actions=m},onClick={
+                                if(m.text.isBlank()) home.open(peer.web,"私信")
+                            }).padding(horizontal=12.dp,vertical=9.dp)) {
+                            Rich(m.text.ifBlank { "在微博查看附件" }.replace("\n","<br>"),home,mine=mine)
                         }
                     }
                     if(mine) AuthorAvatar(home,m.uid,chat.account.name,chat.account.avatar,Modifier.size(38.dp))
@@ -415,6 +454,13 @@ import kotlinx.coroutines.launch
                 TextButton(onClick={home.open(peer.web,"私信")}) { Text("网页版") }
             }
         }
+        chat.reply?.let { line ->
+            Row(Modifier.fillMaxWidth().background(Tile).padding(start=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                Text("引用将作为文字发送  "+line.quote(),Modifier.weight(1f).clickable {chat.locate(line.id)},
+                    color=Ink,fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                IconButton(enabled=!chat.sending,onClick={chat.reply=null}) { Icon(Icons.Default.Close,"取消引用",tint=Muted) }
+            }
+        }
         chat.photo?.let { selected ->
             Row(Modifier.fillMaxWidth().background(CardBg).padding(horizontal=12.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
                 AsyncImage(selected,"待发送图片",Modifier.size(72.dp),contentScale=ContentScale.Crop)
@@ -427,7 +473,7 @@ import kotlinx.coroutines.launch
             verticalAlignment=Alignment.CenterVertically) {
             IconButton(enabled=!chat.sending,onClick={picker.launch(androidx.activity.result.PickVisualMediaRequest(
                 androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))}) { Icon(Icons.Default.Image,if(peer.group) "选择群聊图片" else "选择私信图片",tint=Muted) }
-            BasicTextField(chat.text,{chat.text=it},Modifier.weight(1f).background(Back,RoundedCornerShape(6.dp))
+            BasicTextField(chat.text,{chat.text=it},Modifier.focusRequester(composer).weight(1f).background(Back,RoundedCornerShape(6.dp))
                 .padding(horizontal=12.dp,vertical=10.dp),maxLines=5,textStyle=TextStyle(color=Strong,fontSize=15.sp,lineHeight=22.sp),
                 cursorBrush=SolidColor(Aqua),enabled=!chat.sending,decorationBox={ content ->
                     if(chat.text.isEmpty()) Text(if(peer.group) "发群消息" else "发私信",color=Muted,fontSize=15.sp,lineHeight=22.sp)

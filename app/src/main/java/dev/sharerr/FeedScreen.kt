@@ -35,6 +35,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.launch
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -66,6 +69,15 @@ private val feedRefreshThreshold=56.dp
         if (index<0) LazyListState() else LazyListState(index,saved.offset.coerceAtLeast(0))
     }
     var returnTo by remember(group.name) { mutableStateOf<Anchor?>(null) }
+    var bookmark by remember(group.name,a.profile) { mutableStateOf<Pair<Anchor,Timeline>?>(null) }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val checking=lifecycle==Lifecycle.State.RESUMED && active && images==null && m.firstFeed.presented && photo==null && prefs[Option.FEED_UPDATES]
+    WhileReading(group,checking,60_000,immediate=false) { m.checkFeed() }
+    LaunchedEffect(checking,group) { if(checking) m.checkFeed(savedOnly=true) }
+    val pendingPage=m.newPage
+    val count=remember(pendingPage,m.timeline,visibility,group) {
+        pendingPage?.let { m.timeline.unseen(it).count { row -> group.accepts(row) && !visibility.hide(row) } } ?: 0
+    }
     fun anchor() = Anchor(posts.getOrNull(list.firstVisibleItemIndex)?.id.orEmpty(),list.firstVisibleItemScrollOffset)
     LaunchedEffect(list,posts,images) {
         if (images==null && m.firstFeed.presented && posts.isNotEmpty()) {
@@ -98,6 +110,8 @@ private val feedRefreshThreshold=56.dp
     fun refresh() {
         if (m.loading) return
         scope.launch { list.scrollToItem(0) }
+        bookmark=null
+        returnTo=null
         refreshing = true
         m.refresh()
     }
@@ -238,6 +252,37 @@ private val feedRefreshThreshold=56.dp
                                                 }
                                             }
                                         }
+                                    }
+                                }
+                                if(checking && !m.loading && menu==Menu.NONE) {
+                                    val saved=bookmark
+                                    val chip=Modifier.align(Alignment.TopCenter).padding(top=8.dp)
+                                    if(saved!=null) {
+                                        val (last,old)=saved
+                                        Surface(modifier=chip,shape=CircleShape,color=Accent,shadowElevation=3.dp) {
+                                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                                TextButton(onClick={
+                                                    val range=if(posts.any { it.id==last.id }) m.timeline else old
+                                                    val index=range.posts.filter {group.accepts(it) && !visibility.hide(it)}.indexOfFirst {it.id==last.id}
+                                                    if(index>=0) {
+                                                        if(range!==m.timeline) m.acceptFeed(range)
+                                                        list.requestScrollToItem(index,last.offset)
+                                                    }
+                                                    bookmark=null
+                                                }) { Text("回到上次阅读",Modifier.padding(start=8.dp),color=Color.White) }
+                                                IconButton(onClick={bookmark=null}) {
+                                                    Icon(Icons.Default.Close,"关闭阅读位置提示",tint=Color.White)
+                                                }
+                                            }
+                                        }
+                                    } else if(count>0 && pendingPage!=null) {
+                                        Button(modifier=chip,onClick={
+                                            if(m.newPage!==pendingPage || m.loading) return@Button
+                                            val position=anchor()
+                                            if(position.id.isNotBlank()) bookmark=position to m.timeline
+                                            m.acceptFeed(m.timeline.merge(pendingPage,false))
+                                            list.requestScrollToItem(0)
+                                        }) { Text("有 ${count} 条新微博") }
                                     }
                                 }
                             }

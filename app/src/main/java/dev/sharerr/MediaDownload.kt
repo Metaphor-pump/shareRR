@@ -51,23 +51,36 @@ internal object MediaDownloads {
         return slots.run(task)
     }
 
-    fun enqueue(context:Context,target:SaveTarget,url:String) {
+    fun enqueue(context:Context,target:SaveTarget,url:String)=enqueueMany(context,target,listOf(url))
+
+    fun enqueueMany(context:Context,target:SaveTarget,urls:List<String>) {
+        val batch=if(target.unique) urls.distinct() else urls
+        val start=System.currentTimeMillis()
+        val count=batch.withIndex().count { (i,url) -> queue(context,target,url,"ShareRR_${start}_${i+1}",batch.size>1) }
+        val message=when {
+            count==0 -> "无法创建保存任务"
+            batch.size==1 -> "${target.kind.label}已加入保存队列"
+            else -> "已提交 $count 张原图，进度见下载管理"
+        }
+        Toast.makeText(context,message,Toast.LENGTH_SHORT).show()
+    }
+
+    private fun queue(context:Context,target:SaveTarget,url:String,name:String,batch:Boolean):Boolean {
         val manager=WorkManager.getInstance(context)
         val video=target.kind==SaveKind.VIDEO
-        val name="ShareRR_${System.currentTimeMillis()}"
         val result=runCatching {
             val request=OneTimeWorkRequestBuilder<MediaDownload>()
                 .setInputData(workDataOf("url" to url,"video" to video,"tree" to target.tree,
-                    "unique" to target.unique,"name" to name))
+                    "batch" to batch,"unique" to target.unique,"name" to name))
                 .addTag(DOWNLOAD_TAG).addTag(NAME_TAG+target.kind.label+" · "+name)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,10,TimeUnit.SECONDS)
-            if(video) request.setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            if(video || batch) request.setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             if(target.unique) {
                 val key="${target.kind}|${target.tree}|$url".toByteArray().mediaHash()
                 manager.enqueueUniqueWork(key,ExistingWorkPolicy.KEEP,request.build())
             } else manager.enqueue(request.build())
         }
-        Toast.makeText(context,if(result.isSuccess) "${target.kind.label}已加入保存队列" else "无法创建保存任务",Toast.LENGTH_SHORT).show()
+        return result.isSuccess
     }
 }
 
@@ -93,13 +106,13 @@ class MediaDownload(context:Context,params:WorkerParameters):CoroutineWorker(con
         catch(e:Exception) {
             val transient=e is SocketException || e is SocketTimeoutException || e is UnknownHostException ||
                 e is TemporaryDownloadFailure
-            if(video && transient && runAttemptCount<2) Result.retry()
+            if((video || inputData.getBoolean("batch",false)) && transient && runAttemptCount<2) Result.retry()
             else finish("${kind.label}保存失败，请检查网络、目录和剩余空间",false)
         }
     }
 
     private suspend fun finish(message:String,success:Boolean):Result {
-        withContext(Dispatchers.Main) { Toast.makeText(applicationContext,message,Toast.LENGTH_SHORT).show() }
+        if(!inputData.getBoolean("batch",false)) withContext(Dispatchers.Main) { Toast.makeText(applicationContext,message,Toast.LENGTH_SHORT).show() }
         val data=workDataOf("message" to message)
         return if(success) Result.success(data) else Result.failure(data)
     }

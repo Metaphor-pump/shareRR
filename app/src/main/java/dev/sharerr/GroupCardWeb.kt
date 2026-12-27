@@ -80,29 +80,50 @@ internal suspend fun submitGroupJoin(context:Context,account:Account,link:ChatGr
         },submit={ fields ->
             if(initial.has("error") || initial.optInt("error_code")!=0) return@joinGroup initial
             verify()
-            withTimeoutOrNull(15000) {
-                val url="https://api.weibo.com/webim/$path"
-                val script="""
-                    (() => {
-                      if(location.href!==${JSONObject.quote(url)} || window.joinSent) return false;
-                      window.joinSent=true;
-                      fetch('/webim/groupchat/apply_join.json',{
-                        method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',
-                        headers:{'Accept':'application/json','X-Requested-With':'XMLHttpRequest'},
-                        body:new URLSearchParams(${JSONObject(fields)})
-                      }).then(r=>r.text()).then(t=>window.joinReply=t).catch(()=>window.joinReply='');
-                      return true;
-                    })()
-                """.trimIndent()
-                if(web.url!=url || web.evaluate(script)!="true") return@withTimeoutOrNull null
-                var raw:String
-                do {
-                    delay(120)
-                    if(web.url!=url) return@withTimeoutOrNull null
-                    raw=web.evaluate("window.joinReply ?? null")
-                } while(raw=="null")
-                runCatching { JSONObject(JSONTokener(raw).nextValue() as String) }.getOrNull()
-            }
+            web.submitWebIm(path,"groupchat/apply_join.json",fields)
         })
     } ?: JoinResult.Unknown
+}
+
+private suspend fun WebView.submitWebIm(path:String,endpoint:String,fields:Map<String,String>):JSONObject? {
+    require(endpoint in setOf("groupchat/apply_join.json","groupchat/recall.json","2/direct_messages/recall.json"))
+    val web=this
+    return withTimeoutOrNull(15000) {
+        val url="https://api.weibo.com/webim/$path"
+        val script="""
+            (() => {
+              if(location.href!==${JSONObject.quote(url)} || window.actionSent) return false;
+              window.actionSent=true;
+              fetch('/webim/$endpoint',{
+                method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',
+                headers:{'Accept':'application/json','X-Requested-With':'XMLHttpRequest'},
+                body:new URLSearchParams(${JSONObject(fields)})
+              }).then(r=>r.text()).then(t=>window.actionReply=t).catch(()=>window.actionReply='');
+              return true;
+            })()
+        """.trimIndent()
+        if(web.url!=url || web.evaluate(script)!="true") return@withTimeoutOrNull null
+        var raw:String
+        do {
+            delay(120)
+            if(web.url!=url) return@withTimeoutOrNull null
+            raw=web.evaluate("window.actionReply ?? null")
+        } while(raw=="null")
+        runCatching { JSONObject(JSONTokener(raw).nextValue() as String) }.getOrNull()
+    }
+}
+
+internal suspend fun loadJoinedGroups(context:Context,account:Account):List<InboxItem> {
+    val data=groupDocument(context,account,"groupchat/query_join_groups.json?source=209678993") ?: invalidResponse()
+    return joinedGroups(data)
+}
+
+internal suspend fun recallWebIm(context:Context,account:Account,request:Submission,verify:suspend ()->Unit) {
+    val path="query_config.json?source=209678993"
+    val response=withGroupDocument(context,account,path) { web,data ->
+        if(data.has("error") || data.optInt("error_code")!=0) return@withGroupDocument data
+        verify()
+        web.submitWebIm(path,request.path,request.fields+("source" to "209678993"))
+    }
+    confirmRecall(response)
 }

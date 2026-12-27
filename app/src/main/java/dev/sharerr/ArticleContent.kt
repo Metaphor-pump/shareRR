@@ -21,7 +21,8 @@ internal fun isArticleLink(address:String):Boolean {
     if(link.scheme!="https" || link.userInfo!=null || link.port!=-1) return false
     val path=link.rawPath.orEmpty().trimEnd('/')
     return when(link.host?.lowercase()) {
-        "weibo.com","www.weibo.com" -> path=="/ttarticle/p/show" &&
+        "weibo.com","www.weibo.com" -> path.matches(Regex("/ttarticle/x/m/show/id/[0-9]{1,32}")) ||
+            path=="/ttarticle/p/show" &&
             link.rawQuery.orEmpty().split('&').any {it.matches(Regex("id=[0-9]{1,32}"))}
         "card.weibo.com" -> path.matches(Regex("/article/m/show/id/[0-9]{1,32}"))
         else -> false

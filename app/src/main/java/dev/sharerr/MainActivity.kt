@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity() {
             val raw=link.dataString.orEmpty()
             statusId(raw)?.let {home.openStatus(raw);return}
             when(val target=readingTarget(raw,"")) {
-                is ReadingTarget.Group,is ReadingTarget.Person,is ReadingTarget.Topic -> home.followLink(target)
+                is ReadingTarget.Short,is ReadingTarget.Video,is ReadingTarget.Group,is ReadingTarget.Person,is ReadingTarget.Topic -> home.followLink(target)
                 else -> Unit
             }
         }

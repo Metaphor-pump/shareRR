@@ -99,6 +99,23 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
         movie = null
         releaseReaders()
     }
+    private var resolving:Job?=null
+    internal fun expandShort(url:String) {
+        val account=user ?: return
+        val origin=current
+        val tab=homeTab
+        val selected=group
+        resolving?.cancel()
+        resolving=viewModelScope.launch {
+            val target=try { withTimeoutOrNull(6500) { resolveShortLink(url,::shortRedirect) } }
+                catch(c:CancellationException) { throw c }
+                catch(_:Exception) { null }
+            ensureActive()
+            if(account.sameSession(user) && current===origin && homeTab==tab && group==selected &&
+                !managing && settingsPage==null && page==null && movie==null && editor==null && detail?.editor==null)
+                followLink(target ?: ReadingTarget.Web(url,false))
+        }
+    }
     fun openStatus(link: String) {
         val id = statusId(link) ?: return
         if (user == null || page != null || managing || movie != null) return
@@ -473,6 +490,47 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
         detailReader.close()
     }
 
+    internal var newPage by mutableStateOf<Page?>(null)
+        private set
+    private var checkingFeed:Job?=null
+    private fun clearProbe() {
+        checkingFeed?.cancel()
+        newPage=null
+    }
+    internal fun checkFeed(savedOnly:Boolean=false) {
+        val account=user ?: return
+        val selected=group
+        val base=timeline
+        if(loading || switchingTo!=null || checkingFeed?.isActive==true || page!=null || !settings.config[Option.FEED_UPDATES]) return
+        checkingFeed=viewModelScope.launch {
+            try {
+                val result=if(savedOnly) withContext(Dispatchers.IO) { store.staged(account,selected,base) } ?: return@launch
+                    else {
+                        if(web.check(account.profile)!=account.uid) return@launch
+                        web.feed(account,selected,null)
+                    }
+                ensureActive()
+                if(account.sameSession(user) && group==selected && settings.config[Option.FEED_UPDATES] &&
+                    timeline.posts.firstOrNull()?.id==base.posts.firstOrNull()?.id && (!savedOnly || newPage==null))
+                    newPage=result.takeIf { timeline.unseen(it).isNotEmpty() }
+            } catch(c:CancellationException) { throw c }
+            catch(_:Exception) { /* A failed check must not interrupt reading. */ }
+        }
+    }
+    internal fun acceptFeed(next:Timeline) {
+        val account=user ?: return
+        val selected=group
+        clearProbe()
+        feed=feed.copy(snapshot=next)
+        issue=null
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { store.save(account.profile,next,selected) }
+            } catch(_:java.io.IOException) {
+                if(account.sameSession(user)) notify("时间线已更新，但无法保存本地缓存")
+            }
+        }
+    }
     private var feedJob: Job? = null
     private var loginJob: Job? = null
     private var generation = 0
@@ -484,6 +542,7 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
     }
 
     private fun cancelFeed(reuseSession: Boolean=false) {
+        clearProbe()
         generation++
         val running=feedJob?.isActive==true
         feedJob?.cancel()
@@ -494,6 +553,7 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
     }
 
     fun select(a: Account) {
+        resolving?.cancel()
         clearDetails()
         cancelFeed()
         if (!a.sameSession(messages?.account)) {
@@ -546,6 +606,7 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
             while (recentFeeds.size>8 || recentFeeds.values.sumOf { it.posts.size }>4000)
                 recentFeeds.remove(recentFeeds.keys.first())
         }
+        clearProbe()
         feed=Feed(next,data)
         switchingTo=null
         store.group(a.uid,next)
@@ -692,6 +753,7 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
         val version = generation
         failedGroup=null
         loading = true
+        if(!older) clearProbe()
         feedJob = viewModelScope.launch { load(a,version,older,false) }
     }
 

@@ -161,6 +161,7 @@ internal val settingWeight=FontWeight.Medium
             Choice("悬浮按钮位置",if(p[Option.FAB_LEFT]) "左侧" else "右侧",listOf("左侧","右侧")) {
                 store.change(p.with(Option.FAB_LEFT,it=="左侧"))
             }
+            store.OptionRow(Option.FEED_UPDATES,"检测新微博","只显示数量，点击后再更新。后台检查由系统调度")
             store.OptionRow(Option.PRELOAD,"提前加载下一页","接近列表底部时加载")
         }
         SettingsPage.TABS -> NavigationEditor(store,true)

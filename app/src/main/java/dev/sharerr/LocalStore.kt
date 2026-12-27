@@ -122,6 +122,22 @@ class LocalStore(context: Context, val namespace: String = "accounts") {
     }.getOrNull()
     fun load(profile: String, group: Group = Group.ALL): Timeline = snapshot(profile,group) ?: Timeline()
 
+    private fun stagedFile(profile:String)=AtomicFile(File(root,"home-$profile.pending"))
+    internal fun stage(account:Account,group:Group,base:Timeline,page:Page) {
+        val bytes=JSONObject().put("group",group.name).put("head",base.posts.firstOrNull()?.id.orEmpty())
+            .put("at",System.currentTimeMillis()).put("page",TimelineCodec.encode(Timeline(page.posts,page.next)))
+            .toString().toByteArray()
+        val target=stagedFile(account.profile)
+        val out=target.startWrite()
+        try { out.write(bytes);target.finishWrite(out) }
+        catch(e:Exception) { target.failWrite(out);throw e }
+    }
+    internal fun staged(account:Account,group:Group,base:Timeline):Page?=runCatching {
+        val json=JSONObject(stagedFile(account.profile).readFully().decodeToString())
+        if(json.value("group")!=group.name || json.value("head")!=base.posts.firstOrNull()?.id.orEmpty() ||
+            System.currentTimeMillis()-json.getLong("at") !in 0..3600000L) return null
+        TimelineCodec.decode(json.getString("page")).let { Page(it.posts,it.next) }
+    }.getOrNull()
     private fun homeFiles(profile: String) = root.listFiles().orEmpty().filter {
         it.name.startsWith("home-$profile.") || it.name.startsWith("home-$profile-")
     }
