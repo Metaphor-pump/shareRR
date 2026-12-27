@@ -76,3 +76,12 @@
 |系统通知|用模拟计数验证分类过滤、锁屏隐私级别、相同计数去重、周期任务注册和关闭。没有修改真机通知权限。|
 |静态检查|Android Lint 0 错误，保留 1 条 WebViewClient 生命周期警告。WeiboClient 已覆盖 onRenderProcessGone。文档链接和 DEX 偏移通过 scripts/check.py。|
 |真机安装|版本 0.5.0，versionCode 5，包名 dev.sharerr。覆盖安装后复核安装包与本地 APK 的 SHA-256 相同，返回时间线。|
+
+## 微博群链接
+
+0.8.18 在同一条微博中对照了原版 Share 和 ShareRR。原版打开「群信息」，旧版 ShareRR 将链接交给浏览器，移动站中转页提示「请求失败」。
+
+- 原版群路由从 `group_id`、`id` 或 `containerid` 取群号。正文中的 `weibo.com/p/230491<群号>` 与移动站的 `/client/version/group?containerid=230491<群号>` 使用相同的容器前缀。只在容器形式下去掉一次前缀。
+- [链接解析](../app/src/main/java/dev/sharerr/ChatGroupLink.kt)还识别 `sinaweibo://groupinfo`、`sinaweibo://groupchat` 和微博聊天页的 `check_gid`。限定域名和路径，外层跳转最多解析两层。普通用户、话题和网页仍按原有逻辑处理。
+- [群资料读取](../app/src/main/java/dev/sharerr/GroupCardWeb.kt)沿用微博网页聊天的查询方式。用当前账号的 WebView 请求 `webim/query_group.json`，只请求五名成员预览，核对群号后显示。另用 `webim/groupchat/is_members.json` 查询成员身份，结果缺失时参考群主、预览和当前账号已有的群会话。打开资料页不请求聊天记录。
+- [群信息页](../app/src/main/java/dev/sharerr/ChatGroupScreen.kt)允许刷新、查看个人主页和进入已加入的群。申请入群交给官方微博处理，未安装时尝试微博网页聊天页。没有实现原版的主页展示开关。

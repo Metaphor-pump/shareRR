@@ -27,6 +27,24 @@ class MediaTest {
         assertNull(preview.copy(index=1,overflow=null).target(11,360f,720f))
     }
 
+    @Test fun hideOnlyRedundantFinalVideoSpan() {
+        assertTrue(parse(intro).singleVideo)
+        assertFalse(parse("$intro,$second").singleVideo)
+        assertFalse(parse("$image,$intro").singleVideo)
+        assertFalse(JSONObject("""{"id":"789","pics":[$image]}""").asPost()!!.singleVideo)
+        val body="正文 #话题#"
+        val label=" 作者的微博视频"
+        val text=body+"\n"+label
+        val url="https://t.cn/one"
+        val start=body.length+1
+        assertEquals(body.length,videoSuffixStart(text+" \u200b",start,text.length,url))
+        assertEquals(0,videoSuffixStart(label,0,label.length,url))
+        assertNull(videoSuffixStart(text+" 后文",start,text.length,url))
+        assertNull(videoSuffixStart("网页链接",0,4,url))
+        assertNull(videoSuffixStart("微博群",0,3,"https://weibo.com/p/230491123"))
+        assertEquals(0,videoSuffixStart("视频",0,2,"https://weibo.com/tv/show/1034:123"))
+    }
+
     @Test fun twoVideosHaveIndependentStreamsAndCovers() {
         val p = parse("$intro,$second")
         assertTrue(p.video)

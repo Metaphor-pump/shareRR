@@ -201,6 +201,9 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
     fun notice(kind: InboxKind) {
         messages?.let { details.add(NoticeDestination(it,kind)) }
     }
+    internal fun showChatGroup(link:ChatGroupLink) {
+        if(user!=null && current!=link) details.add(link)
+    }
     fun chat(peer: ChatPeer,origin:androidx.compose.ui.geometry.Rect?=null) {
         messages?.let { details.add(it.conversation(peer).also { chat -> chat.origin=origin }) }
     }

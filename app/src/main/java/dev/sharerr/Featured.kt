@@ -38,6 +38,8 @@ internal fun JSONObject.feature():Feature? {
     if(type=="video") return null
     val link=listOf("page_url","url","scheme","object_url").map(::value)
         .firstOrNull { it.isNotBlank() && readingTarget(it,"")!=null }.orEmpty()
+    // Group links are already tappable in the post body. Skip their extra preview, including cached ones.
+    if(readingTarget(link,"") is ReadingTarget.Group) return null
     val kind=when {
         type in setOf("article","文章","headline") || "ttarticle" in link || "/article/" in link -> "文章"
         type in setOf("qa","qanda","question","answer","问答") || "wenda" in link -> "问答"

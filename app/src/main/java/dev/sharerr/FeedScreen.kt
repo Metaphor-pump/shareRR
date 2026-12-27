@@ -416,14 +416,14 @@ internal fun plain(html: String) = decodedText(html).toString().replace("\uFFFC"
             }
         }
         Column(Modifier.padding(start=11.dp,end=11.dp,top=7.dp)) {
-            Rich(p.html,home,Modifier.fillMaxWidth(),body=true,maxLines=18,card=true)
+            Rich(p.html,home,Modifier.fillMaxWidth(),body=true,maxLines=18,card=true,singleVideo=p.singleVideo)
             MediaPanel(p,false,preview,play)
             FeatureCard(home,p)
         }
         p.repost?.let { inner ->
             Spacer(Modifier.height(6.dp))
             QuoteBlock(quoteModifier,open={original(inner)}) {
-                Rich(inner.html,home,Modifier.fillMaxWidth(),"@${inner.author}：",true,inner.authorId,18,true)
+                Rich(inner.html,home,Modifier.fillMaxWidth(),"@${inner.author}：",true,inner.authorId,18,true,singleVideo=inner.singleVideo)
                 MediaPanel(inner,false,preview,play)
                 FeatureCard(home,inner)
             }

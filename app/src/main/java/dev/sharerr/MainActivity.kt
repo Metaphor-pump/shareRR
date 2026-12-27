@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity() {
             val raw=link.dataString.orEmpty()
             statusId(raw)?.let {home.openStatus(raw);return}
             when(val target=readingTarget(raw,"")) {
-                is ReadingTarget.Person,is ReadingTarget.Topic -> home.followLink(target)
+                is ReadingTarget.Group,is ReadingTarget.Person,is ReadingTarget.Topic -> home.followLink(target)
                 else -> Unit
             }
         }
@@ -148,6 +148,7 @@ class MainActivity : ComponentActivity() {
                                             is SearchModel -> SearchScreen(model,dest)
                                             is NoticeDestination -> NoticeScreen(model,dest)
                                             is ReceiptPage -> ReceiptScreen(model,dest.center)
+                                            is ChatGroupLink -> ChatGroupScreen(model,dest)
                                             is ChatModel -> ChatScreen(model,dest)
                                             is ChatBrowser -> ChatHistoryScreen(model,dest)
                                         }

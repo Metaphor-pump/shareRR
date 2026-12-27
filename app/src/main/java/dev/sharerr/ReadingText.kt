@@ -7,6 +7,9 @@ import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -25,6 +28,7 @@ import java.net.URI
 import java.net.URLDecoder
 
 internal sealed interface ReadingTarget {
+    data class Group(val info:ChatGroupLink):ReadingTarget
     data class Person(val uid:String):ReadingTarget
     data class Post(val id:String):ReadingTarget
     data class Mention(val name:String):ReadingTarget
@@ -64,6 +68,9 @@ internal fun readingTarget(url:String,label:String):ReadingTarget? {
         else -> clean
     }
     val uri=runCatching { URI(resolved) }.getOrNull()
+    if(uri!=null) groupLinkId(uri)?.let { id ->
+        return ReadingTarget.Group(ChatGroupLink(id,label.trim().take(100)))
+    }
     val host=uri?.host?.lowercase()
     val valid=uri!=null && !host.isNullOrBlank() && uri.userInfo==null && uri.port<0 &&
         uri.scheme?.lowercase() in setOf("https","http")
@@ -97,6 +104,7 @@ internal fun readingTarget(url:String,label:String):ReadingTarget? {
 
 internal fun HomeModel.followLink(target:ReadingTarget) {
     when(target) {
+        is ReadingTarget.Group -> showChatGroup(target.info)
         is ReadingTarget.Person -> showPerson(target.uid)
         is ReadingTarget.Post -> openStatus(HOME+"detail/"+target.id)
         is ReadingTarget.Mention -> {
@@ -154,18 +162,38 @@ internal fun decodedText(html:String)=Html.fromHtml(imageTag.replace(html) {
     it.groupValues[1].htmlEncode()
 },Html.FROM_HTML_MODE_COMPACT)
 
+internal val Post.singleVideo get() = media.singleOrNull()?.video == true
+
+private val videoPage = Regex("""(?i)^(?:https?:)?//(?:(?:www\.|m\.)?weibo\.(?:com|cn)/tv/(?:show/|v/)|video\.weibo\.com/show\?|m\.weibo\.cn/s/video/)""")
+
+// Work in decoded span offsets so the remaining links and emoji keep their original positions.
+internal fun videoSuffixStart(text:String,start:Int,end:Int,url:String):Int? {
+    if(start !in text.indices || end !in (start+1)..text.length) return null
+    fun padding(c:Char) = c.isWhitespace() || c=='\u200b' || c=='\ufeff'
+    if((end until text.length).any { !padding(text[it]) }) return null
+    val label=text.substring(start,end).trim(::padding)
+    val generated=label=="微博视频" || label.endsWith("的微博视频") || label.endsWith("的秒拍视频")
+    if(!generated && !(videoPage.containsMatchIn(url) && (label==url || label=="视频" || label=="网页链接"))) return null
+    return text.take(start).trimEnd(::padding).length
+}
+
 @Composable internal fun Rich(
     html:String,home:HomeModel?,modifier:Modifier=Modifier,prefix:String="",body:Boolean=false,
-    prefixUid:String="",maxLines:Int=Int.MAX_VALUE,card:Boolean=false
+    prefixUid:String="",maxLines:Int=Int.MAX_VALUE,card:Boolean=false,singleVideo:Boolean=false
 ) {
     val context=LocalContext.current
     val faces=remember(context) { readerFaces(context) }
     val link=if(card) Aqua else TealText
     val prefs=LocalPrefs.current
     val highlight=LocalSearchHighlight.current
-    val (value,embedded,pictures)=remember(html,home,prefix,prefixUid,link,highlight,card) {
+    val (value,embedded,pictures)=remember(html,home,prefix,prefixUid,link,highlight,card,singleVideo) {
         val decoded=decodedText(html)
-        val raw=decoded.toString().replace('\uFFFC',' ')
+        val spans=decoded.getSpans(0,decoded.length,URLSpan::class.java)
+        val source=decoded.toString().replace('\uFFFC',' ')
+        val cut=if(singleVideo) spans.firstNotNullOfOrNull { span ->
+            videoSuffixStart(source,decoded.getSpanStart(span),decoded.getSpanEnd(span),span.url.orEmpty())
+        } else null
+        val raw=if(cut==null) source else source.take(cut)
         val startOffset=if(card) raw.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0) else 0
         val text=prefix+raw.substring(startOffset).trimEnd()
         val starts=prefix.length-startOffset
@@ -175,7 +203,7 @@ internal fun decodedText(html:String)=Html.fromHtml(imageTag.replace(html) {
                 taps.none { it.start<end && start<it.end }) taps+=Tap(start,end,target)
         }
         if(prefixUid.matches(digits)) add(0,prefix.trimEnd().trimEnd(':','：').length,ReadingTarget.Person(prefixUid))
-        for(span in decoded.getSpans(0,decoded.length,URLSpan::class.java)) {
+        for(span in spans) {
             val lo=(decoded.getSpanStart(span)+starts).coerceAtLeast(prefix.length)
             val hi=(decoded.getSpanEnd(span)+starts).coerceAtMost(text.length)
             if(hi>lo && text.substring(lo,hi)!="全文") add(lo,hi,readingTarget(span.url.orEmpty(),text.substring(lo,hi)))
@@ -184,6 +212,9 @@ internal fun decodedText(html:String)=Html.fromHtml(imageTag.replace(html) {
             val token=match.value
             add(match.range.first,match.range.last+1,readingTarget(if(token.startsWith("http")) token else "",token))
         }
+        val groupIcons=taps.filter { it.target is ReadingTarget.Group }.map { it.start }.sorted()
+        // Replace the mobile site's inline pictogram or a space without shifting subsequent links.
+        val iconSlots=groupIcons.filter { text[it].isWhitespace() }.toSet()
         val photoLinks=taps.filter { it.target is ReadingTarget.Picture }.sortedBy {it.start}
         val pictures=if(home!=null && photoLinks.isNotEmpty()) InlinePictures() else null
         val images=mutableMapOf<String,InlineTextContent>()
@@ -191,9 +222,22 @@ internal fun decodedText(html:String)=Html.fromHtml(imageTag.replace(html) {
         val styles=TextLinkStyles(style=style,focusedStyle=style,hoveredStyle=style,pressedStyle=style)
         val result=buildAnnotatedString {
             var offset=0
+            fun appendText(end:Int) {
+                for(slot in iconSlots) if(slot in offset until end) {
+                    append(text.substring(offset,slot))
+                    images.getOrPut("group") {
+                        InlineTextContent(Placeholder(1.12.em,1.em,PlaceholderVerticalAlign.TextCenter)) {
+                            Icon(Icons.Default.People,null,tint=link)
+                        }
+                    }
+                    appendInlineContent("group"," ")
+                    offset=slot+1
+                }
+                append(text.substring(offset,end))
+            }
             for(match in faceCode.findAll(text)) {
                 val face=faces.weibo[match.value] ?: continue
-                append(text.substring(offset,match.range.first))
+                appendText(match.range.first)
                 images.getOrPut(face.text) {
                     InlineTextContent(Placeholder(1.18.em,1.18.em,PlaceholderVerticalAlign.TextCenter)) {
                         Image(painterResource(face.image),null)
@@ -202,7 +246,7 @@ internal fun decodedText(html:String)=Html.fromHtml(imageTag.replace(html) {
                 appendInlineContent(face.text,face.text)
                 offset=match.range.last+1
             }
-            append(text.substring(offset))
+            appendText(text.length)
             if(prefix.isNotEmpty()) addStyle(SpanStyle(color=link),0,prefix.length)
             if(highlight.isNotBlank()) {
                 var at=text.indexOf(highlight,ignoreCase=true)

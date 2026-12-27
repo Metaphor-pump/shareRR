@@ -48,6 +48,8 @@
                 <data android:pathPrefix="/k/" />
                 <data android:pathPrefix="/status/" />
                 <data android:pathPrefix="/detail/" />
+                <data android:pathPrefix="/p/230491" />
+                <data android:path="/client/version/group" />
             </intent-filter>
         </activity>
     </application>

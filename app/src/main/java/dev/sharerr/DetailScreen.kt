@@ -404,14 +404,14 @@ private val stamp = DateTimeFormatter.ofPattern("MM月dd日 HH:mm").withZone(Zon
                 }
             }
             Spacer(Modifier.height(7.dp))
-            Rich(post.html,home,body=true,modifier=Modifier.combinedClickable(onClick={},onLongClick=copy))
+            Rich(post.html,home,body=true,modifier=Modifier.combinedClickable(onClick={},onLongClick=copy),singleVideo=post.singleVideo)
             MediaPanel(post,true,preview,home::play)
             FeatureCard(home,post)
         }
         post.repost?.let { original ->
             val quote=remember(post.id,original.id) { CardSite(post.id,"quote-"+original.id) }
             QuoteBlock(Modifier.cardSource(quote),open={home.showPost(original,origin=quote.origin())}) {
-                Rich(original.html,home,prefix="@${original.author}: ",body=true,prefixUid=original.authorId)
+                Rich(original.html,home,prefix="@${original.author}: ",body=true,prefixUid=original.authorId,singleVideo=original.singleVideo)
                 Text("转发${original.shares} | 评论${original.comments} | 点赞${original.likes}",
                     color=Muted,fontSize=12.sp,modifier=Modifier.padding(top=4.dp))
                 MediaPanel(original,true,preview,home::play)
