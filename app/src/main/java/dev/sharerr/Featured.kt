@@ -96,14 +96,12 @@ internal class StoryPage(val videos:Boolean):Destination {
     val target=readingTarget(f.link,"")
     val prefs=LocalPrefs.current
     var font by remember {mutableIntStateOf(prefs.font+2)}
-    var translate by remember {mutableStateOf(false)}
     var photo by remember {mutableStateOf<Preview?>(null)}
     val site=remember {MotionSite()}
     Column(Modifier.fillMaxSize()) {
         TitleBar(f.kind,LocalExit.current) {
             ToolIcon(Icons.Default.TextDecrease,"缩小字号") {font=(font-1).coerceAtLeast(12)}
             ToolIcon(Icons.Default.TextIncrease,"放大字号") {font=(font+1).coerceAtMost(28)}
-            ToolIcon(Icons.Default.Translate,"翻译") {translate=true}
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
             Text(plain(f.title),color=Strong,fontSize=(font+6).sp,lineHeight=(font+16).sp)
@@ -124,7 +122,6 @@ internal class StoryPage(val videos:Boolean):Destination {
             }
         }
     }
-    if(translate) TranslationPanel(plain(f.title+"<br>"+f.body.ifBlank {f.text})) {translate=false}
     photo?.let {Gallery(it) {photo=null}}
 }
 

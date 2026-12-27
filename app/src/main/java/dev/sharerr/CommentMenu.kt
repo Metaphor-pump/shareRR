@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.geometry.Rect
 
-private enum class MenuStep { ACTIONS, COPY, SELECT, DELETE, TRANSLATE }
+private enum class MenuStep { ACTIONS, COPY, SELECT, DELETE }
 
 internal fun commentQuote(row: Entry,root: Entry?): String {
     fun quote(item: Entry)=if(item.name.isBlank()) plain(item.text) else "@${item.name}:${plain(item.text)}"
@@ -45,7 +45,6 @@ internal fun commentQuote(row: Entry,root: Entry?): String {
                 home.reportComment(row.id)
             }
             if(own) ActionListItem("删除") { step=MenuStep.DELETE }
-            ActionListItem("翻译") {step=MenuStep.TRANSLATE}
         }
         MenuStep.COPY -> ActionListDialog(dismiss) {
             ActionListItem("复制内容") { dismiss();copy(content) }
@@ -62,7 +61,6 @@ internal fun commentQuote(row: Entry,root: Entry?): String {
                 }
             }
         }
-        MenuStep.TRANSLATE -> TranslationPanel(content,dismiss)
         MenuStep.DELETE -> AlertDialog(onDismissRequest=dismiss,title={ Text("删除评论") },
             text={ Text("确认删除以下评论？此操作无法撤销。\n\n@${row.name}：$content",maxLines=6,overflow=TextOverflow.Ellipsis) },
             confirmButton={ Row {

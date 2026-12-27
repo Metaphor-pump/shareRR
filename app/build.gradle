@@ -9,8 +9,15 @@ android {
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         minSdk 28
         targetSdk 37
-        versionCode 30
-        versionName '0.8.16'
+        versionCode 31
+        versionName '0.8.17'
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
     }
     buildFeatures {
         compose = true
@@ -22,19 +29,50 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+// Compile only the extended glyphs used by ShareRR, including in non-minified debug builds.
+configurations {
+    iconSources { canBeConsumed = false; transitive = false }
+}
+abstract class IconSync extends Sync {
+    @OutputDirectory abstract DirectoryProperty getSourceOutput()
+}
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    def selectedIcons = tasks.register("select${variant.name.capitalize()}Icons", IconSync) {
+        from({ zipTree(configurations.iconSources.singleFile) }) {
+            def icons = [
+                'automirrored/filled': 'Article FormatListBulleted HelpOutline MenuBook RotateRight Sort VolumeOff VolumeUp',
+                'automirrored/outlined': 'Backspace Chat',
+                'outlined': 'ContentCopy',
+                'filled': """AlternateEmail ArrowUpward BrokenImage CleaningServices Collections CreateNewFolder
+                    DarkMode DeleteOutline DeleteSweep Drafts Forum Fullscreen FullscreenExit GroupWork History
+                    Image Keyboard Language LightMode LocalFireDepartment LockOpen Mail ManageAccounts MoreHoriz
+                    NightsStay NorthWest Palette Pause PauseCircle People PersonAdd PersonOutline PhotoLibrary
+                    PlayCircle Public QrCodeScanner RecentActors Repeat SaveAlt SkipNext SkipPrevious Sms StarBorder
+                    Stars Tag TextDecrease TextFields TextIncrease Timeline Tune VerticalAlignTop VideoLibrary VisibilityOff"""
+            ]
+            icons.each { dir, names ->
+                names.tokenize().each { name -> include "commonMain/androidx/compose/material/icons/$dir/${name}.kt" }
+            }
+        }
+        includeEmptyDirs = false
+        into sourceOutput
+    }
+    variant.sources.kotlin.addGeneratedSourceDirectory(selectedIcons) { it.sourceOutput }
+}
+
 dependencies {
     implementation "androidx.work:work-runtime:2.11.2"
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
     implementation 'org.jsoup:jsoup:1.24.1'
     implementation 'com.google.zxing:core:3.5.3'
-    implementation 'com.google.mlkit:translate:17.0.3'
     implementation 'androidx.compose.foundation:foundation:1.13.0-alpha01'
     implementation 'androidx.compose.ui:ui:1.13.0-alpha01'
     implementation 'androidx.compose.runtime:runtime:1.13.0-alpha01'
     implementation 'androidx.activity:activity-compose:1.13.0'
     implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0'
     implementation 'androidx.compose.material3:material3:1.5.0-alpha26'
-    implementation 'androidx.compose.material:material-icons-extended:1.7.8'
+    implementation 'androidx.compose.material:material-icons-core:1.7.8'
+    iconSources 'androidx.compose.material:material-icons-extended-android:1.7.8:sources@jar'
     implementation 'androidx.webkit:webkit:1.17.0'
     implementation 'io.coil-kt.coil3:coil-compose:3.5.0'
     implementation 'io.coil-kt.coil3:coil-gif:3.5.0'

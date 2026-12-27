@@ -39,7 +39,6 @@ import kotlinx.coroutines.*
     var index by remember {mutableIntStateOf(0)}
     val matches=remember(content,term) {content?.find(term).orEmpty()}
     var sections by remember {mutableStateOf(false)}
-    var translate by remember {mutableStateOf(false)}
     var gallery by remember {mutableStateOf<Preview?>(null)}
     val sites=remember(content) { List(content?.images?.size ?: 0) {MotionSite()} }
     fun go(i:Int) {
@@ -77,7 +76,6 @@ import kotlinx.coroutines.*
                 if(!find) {term="";keyboard?.hide()}
             }
             ToolIcon(Icons.Default.TextFields,"阅读字号") {zoom=!zoom;find=false;term="";keyboard?.hide()}
-            ToolIcon(Icons.Default.Translate,"翻译") {translate=true}
         }
         androidx.compose.animation.AnimatedVisibility(zoom,enter=androidx.compose.animation.expandVertically(),
             exit=androidx.compose.animation.shrinkVertically()) {
@@ -134,7 +132,6 @@ import kotlinx.coroutines.*
             }
         }
     }
-    if(translate) TranslationPanel(plain(page.title+"<br>"+page.body.ifBlank {page.text})) {translate=false}
     gallery?.let {Gallery(it) {gallery=null}}
 }
 

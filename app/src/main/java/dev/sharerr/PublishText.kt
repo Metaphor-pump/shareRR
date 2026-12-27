@@ -55,7 +55,7 @@ internal class Faces(context:Context) {
 private val mentionOrTag=Regex("""@[^\s@#:,，。！？：；、【】\[\]]+|#[^#\n]+#""")
 private val brackets=Regex("""\[[^\[\]\n]{1,28}\]""")
 
-// The host uses the platform Material theme (min API 28). The translation SDK brings AppCompat transitively.
+// The host uses the platform Material theme (min API 28).
 @SuppressLint("ViewConstructor","ClickableViewAccessibility","AppCompatCustomView")
 internal class PublishText(context:Context,private val model:PublishModel,private val faces:Faces):EditText(context) {
     var onPick:(String)->Unit={}

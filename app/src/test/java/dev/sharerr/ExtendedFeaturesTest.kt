@@ -24,10 +24,7 @@ class ExtendedFeaturesTest {
         assertEquals("音乐",music.feature?.kind)
         assertFalse(music.video)
     }
-    @Test fun languageAndAudienceAreParsed() {
-        assertEquals("zh",likelyLanguage("你好，世界"))
-        assertEquals("ja",likelyLanguage("今日は晴れ"))
-        assertEquals("ko",likelyLanguage("안녕하세요"))
+    @Test fun audienceIsParsed() {
         assertEquals(1,JSONObject("""{"id":"12","visible":{"type":1}}""").asPost()?.visibleCode)
     }
     @Test fun localGroupsOnlyMatchTheirMembers() {

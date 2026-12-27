@@ -80,8 +80,6 @@ private val DetailTabs = listOf(Section.REPOST,Section.COMMENT,Section.LIKE)
             model.changeAudience(next)
         }
     }
-    var translating by remember { mutableStateOf(false) }
-    if(translating) TranslationPanel(plain(post.html)) {translating=false}
     var deleting by remember { mutableStateOf(false) }
     var quick by remember { mutableStateOf(false) }
     val menuSite=remember { MotionSite() }
@@ -235,7 +233,6 @@ private val DetailTabs = listOf(Section.REPOST,Section.COMMENT,Section.LIKE)
                             })
                         }
                         if(post.authorId==home.user?.uid) DropdownMenuItem(text={Text("删除微博")},onClick={menu=false;deleting=true})
-                        DropdownMenuItem(text={Text("翻译正文")},onClick={menu=false;translating=true})
                         DropdownMenuItem(text={Text("编辑记录")},onClick={menu=false;home.library(Shelf.EDITS,post.id)})
                         DropdownMenuItem(text={Text("刷新")},onClick={menu=false;model.reloadBody();thread.fetch(true)})
                         DropdownMenuItem(text={Text("在微博网页版打开")},onClick={menu=false;home.open("detail/${post.id}","微博正文")})
