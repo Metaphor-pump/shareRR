@@ -36,8 +36,11 @@ jobs:
         run: |
           python3 scripts/check.py --source-only
           python3 -m unittest discover -s scripts -p 'test_*.py'
-      - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"
+      - name: Check Android SDK packages
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/aapt" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"
+          fi
       - name: Unit tests, Android test compilation, lint and release APK
         run: >-
           ./gradlew --no-daemon --max-workers=2 --stacktrace
@@ -69,8 +72,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Install APK verification tools
-        run: sdkmanager "build-tools;37.0.0"
+      - name: Check APK verification tools
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/37.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"
+          fi
       - name: Verify signed draft, attach SHA-256 and publish
         env:
           GH_TOKEN: ${{ github.token }}
