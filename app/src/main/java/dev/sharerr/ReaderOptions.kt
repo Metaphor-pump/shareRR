@@ -99,13 +99,19 @@ internal suspend fun readPhoto(c:Context,uri:Uri,max:Int):Bitmap=withContext(Dis
 
 internal val sidebarItems=listOf("我的微博","收藏","草稿箱","浏览历史","我的评论和赞","分组管理","我的好友","经常访问",
     "热门微博","超话社区","附近的微博","扫一扫","视频专题","故事","账号管理","微博网页版","重新登录")
-internal val bottomItems=listOf("时间线","消息","发微博","搜索","热门微博","我的微博","收藏","扫一扫","草稿箱","浏览历史","特别关注")
+internal val defaultTabs=listOf("时间线","消息","搜索")
+internal val bottomItems=defaultTabs+listOf("发微博","热门微博","我的微博","收藏","扫一扫","草稿箱","浏览历史","特别关注")
+
+// The editor owns an unsent draft. Only a deliberate tap should open it.
+internal fun homePages(tabs:List<String>)=tabs.filterNot { it=="发微博" }
 
 internal fun Preferences.navigation(bottom:Boolean):List<String> {
     val allowed=if(bottom) bottomItems else sidebarItems
-    val raw=choice(if(bottom) "tabs" else "sidebar",if(bottom) "时间线|消息" else allowed.joinToString("|"))
+    val raw=choice(if(bottom) "tabs" else "sidebar",(if(bottom) defaultTabs else allowed).joinToString("|"))
     val result=raw.split("|").filter { it in allowed }.distinct()
-    return if(bottom) (if("时间线" in result) result else listOf("时间线")+result).take(5) else result
+    if(!bottom) return result
+    val kept=result.take(5)
+    return if("时间线" in kept) kept else listOf("时间线")+kept.take(4)
 }
 
 @Composable internal fun NavigationEditor(store:PreferenceStore,bottom:Boolean) {
@@ -114,7 +120,7 @@ internal fun Preferences.navigation(bottom:Boolean):List<String> {
     val key=if(bottom) "tabs" else "sidebar"
     fun save(items:List<String>)=store.change(store.config.with(key,items.joinToString("|")))
     SettingRow("恢复默认",if(bottom) "最多选择 5 个，时间线始终保留" else "设置和主题入口始终保留",
-        click={save(if(bottom) available.take(2) else available)})
+        click={save(if(bottom) defaultTabs else available)})
     (selected+(available-selected.toSet())).forEach { item ->
         val index=selected.indexOf(item)
         val enabled=item!="时间线" && (!bottom || index>=0 || selected.size<5)
@@ -123,7 +129,7 @@ internal fun Preferences.navigation(bottom:Boolean):List<String> {
         Row(Modifier.fillMaxWidth().height(54.dp).clickable(enabled=enabled) {toggle()}.padding(horizontal=12.dp),
             verticalAlignment=Alignment.CenterVertically) {
             Checkbox(index>=0,onCheckedChange={toggle()},enabled=enabled)
-            Text(item,Modifier.weight(1f))
+            Text(item,Modifier.weight(1f),fontWeight=settingWeight)
             if(index>=0) {
                 IconButton(onClick={move(-1)},enabled=index>0) {Icon(Icons.Default.KeyboardArrowUp,"上移$item")}
                 IconButton(onClick={move(1)},enabled=index<selected.lastIndex) {Icon(Icons.Default.KeyboardArrowDown,"下移$item")}

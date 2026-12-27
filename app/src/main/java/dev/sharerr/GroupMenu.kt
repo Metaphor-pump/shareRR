@@ -8,6 +8,11 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
@@ -29,6 +34,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // Built-in shortcuts have stable identifiers. A user group can also be named 图片 or 视频.
 internal enum class GroupShortcut(val title:String,val filter:Group?=null,val shelf:Shelf?=null) {
@@ -54,25 +63,71 @@ internal fun groupColumns(width:Int,height:Int)=when {
     else -> 4
 }
 
-// Run the first tap immediately. Use the gap between touch events, so the work to
-// render the first tap and the duration of the second press do not change the decision.
-@Composable internal fun Modifier.titleTaps(action:(second:Boolean)->Unit):Modifier {
-    val tap by rememberUpdatedState(action)
-    return semantics {
-        role=Role.Button
-        onClick { tap(false);true }
-    }.pointerInput(Unit) {
-        var lastUp=0L
-        awaitEachGesture {
-            val down=awaitFirstDown()
-            down.consume()
-            val second=lastUp!=0L && down.uptimeMillis-lastUp in
-                viewConfiguration.doubleTapMinTimeMillis..viewConfiguration.doubleTapTimeoutMillis
-            lastUp=0L
-            val up=waitForUpOrCancellation() ?: return@awaitEachGesture
-            up.consume()
-            if(!second) lastUp=up.uptimeMillis
-            tap(second)
+// Only the label and arrow are a button. The wider toolbar also accepts a double tap.
+@Composable internal fun RowScope.GroupTitle(
+    title:String,waiting:Boolean,enabled:Boolean,toggle:()->Unit,refresh:()->Unit
+) {
+    val color=BarText
+    var buttonWidth by remember { mutableIntStateOf(0) }
+    val touches=remember { MutableInteractionSource() }
+    val taps=if(enabled) Modifier.titleTaps({buttonWidth},toggle,refresh,touches) else Modifier
+    Box(Modifier.weight(1f).fillMaxHeight().then(taps)) {
+        Row(Modifier.fillMaxHeight().onSizeChanged { buttonWidth=it.width }
+            .semantics(mergeDescendants=true) {
+                role=Role.Button
+                onClick("切换分组") { toggle();true }
+                customActions=listOf(CustomAccessibilityAction("刷新当前分组") { refresh();true })
+            }.indication(touches,ripple(color=color)).padding(horizontal=8.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            Text(title,Modifier.weight(1f,fill=false),fontSize=20.sp,color=color,
+                maxLines=1,overflow=TextOverflow.Ellipsis)
+            Box(Modifier.width(14.dp),contentAlignment=Alignment.CenterEnd) {
+                if(waiting) CircularProgressIndicator(Modifier.size(12.dp),color=color,strokeWidth=1.5.dp)
+                else Canvas(Modifier.padding(top=10.dp).size(8.dp)) {
+                    drawPath(androidx.compose.ui.graphics.Path().apply {
+                        moveTo(size.width,0f);lineTo(size.width,size.height);lineTo(0f,size.height);close()
+                    },color)
+                }
+            }
+        }
+    }
+}
+
+@Composable internal fun Modifier.titleTaps(
+    groupWidth:()->Int,open:()->Unit,refresh:()->Unit,touches:MutableInteractionSource?=null
+):Modifier {
+    val width by rememberUpdatedState(groupWidth)
+    val single by rememberUpdatedState(open)
+    val doubleTap by rememberUpdatedState(refresh)
+    return pointerInput(Unit) {
+        coroutineScope {
+            var lastUp=0L
+            var pending:Job?=null
+            awaitEachGesture {
+                val down=awaitFirstDown()
+                down.consume()
+                val timeout=viewConfiguration.doubleTapTimeoutMillis
+                val second=lastUp!=0L && down.uptimeMillis-lastUp in
+                    viewConfiguration.doubleTapMinTimeMillis..timeout
+                lastUp=0L
+                pending?.cancel()
+                val onButton=down.position.x<width()
+                val press=if(onButton) PressInteraction.Press(down.position) else null
+                if(press!=null) touches?.tryEmit(press)
+                val up=try { waitForUpOrCancellation() } finally {
+                    if(press!=null) touches?.tryEmit(PressInteraction.Release(press))
+                } ?: return@awaitEachGesture
+                up.consume()
+                if(second) doubleTap()
+                else {
+                    lastUp=up.uptimeMillis
+                    if(onButton && up.position.x<width()) {
+                        // Cancel on the second down, before the menu can flash. Bound
+                        // the wait even on devices with an extended double-tap window.
+                        pending=launch { delay(timeout.coerceAtMost(300L));single() }
+                    }
+                }
+            }
         }
     }
 }

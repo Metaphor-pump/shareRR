@@ -109,7 +109,7 @@ internal data class LibraryResult(val rows:List<SearchHit>,val hasNext:Boolean,v
 }
 
 internal class LibraryModel(val base:LibraryQuery,val account:Account,private val history:BrowseHistory,
-    private val api:LibraryApi?,owner:CoroutineScope,private val flags:ReadingFlags):Destination {
+    private val api:LibraryApi?,owner:CoroutineScope,private val flags:ReadingFlags,autoLoad:Boolean=true):Destination {
     val kind=base.kind
     val title=base.title.ifBlank { kind.label }
     val list=LazyListState()
@@ -155,9 +155,12 @@ internal class LibraryModel(val base:LibraryQuery,val account:Account,private va
             is FoundTopic -> hit.title.contains(input.trim(),true)
         }
     }
-    init { if(kind!=Shelf.NEARBY || coords!=null) fetch(true) }
+    var started by mutableStateOf(false)
+        private set
+    init { if(autoLoad && (kind!=Shelf.NEARBY || coords!=null)) fetch(true) }
     fun fetch(reset:Boolean=false) {
         if(!reset && (loading || !more)) return
+        started=true
         job?.cancel()
         if(reset) {scanPages=0;request=base.copy(coords=coords,keyword=keyword)}
         loading=true

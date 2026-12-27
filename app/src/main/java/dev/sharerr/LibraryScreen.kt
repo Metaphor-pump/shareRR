@@ -126,7 +126,7 @@ import android.os.CancellationSignal
                     item("footer") {
                         Column(Modifier.fillMaxWidth().padding(18.dp),horizontalAlignment=Alignment.CenterHorizontally) {
                             when {
-                                m.loading -> CircularProgressIndicator(Modifier.size(22.dp),color=Accent,strokeWidth=2.dp)
+                                !m.started || m.loading -> CircularProgressIndicator(Modifier.size(22.dp),color=Accent,strokeWidth=2.dp)
                                 m.error!=null -> {
                                     Text(m.error.orEmpty(),color=Muted)
                                     TextButton(onClick={m.fetch(m.rows.isEmpty())}) { Text("重试") }
@@ -139,7 +139,7 @@ import android.os.CancellationSignal
                                 }
                                 else -> {
                                     if(records.isEmpty()) Text(if(m.local && !prefs[Option.BROWSE_HISTORY])
-                                        "记录已关闭，可在隐私设置中开启" else "暂无匹配内容",color=Muted)
+                                        "记录已关闭，可在搜索与历史中开启" else "暂无匹配内容",color=Muted)
                                     if(m.more) TextButton(onClick={m.fetch()}) { Text("加载更多") }
                                     else if(records.isNotEmpty()) Text("没有更多了",color=Muted,fontSize=13.sp)
                                 }

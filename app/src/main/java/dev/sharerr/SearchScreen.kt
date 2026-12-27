@@ -26,6 +26,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
@@ -42,7 +44,7 @@ import kotlinx.coroutines.launch
 
 internal val LocalSearchHighlight=compositionLocalOf { "" }
 
-@Composable internal fun SearchScreen(home: HomeModel,model: SearchModel) {
+@Composable internal fun SearchScreen(home: HomeModel,model: SearchModel,asTab:Boolean=false) {
     val keyboard=LocalSoftwareKeyboardController.current
     var gallery by remember { mutableStateOf<Preview?>(null) }
     val exit=LocalExit.current
@@ -61,7 +63,7 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
     val background=if(editing) Modifier else Modifier.clearAndSetSemantics {}
     Box(Modifier.fillMaxSize()) {
         if(!model.directResults) Column(Modifier.fillMaxSize().then(background)) {
-            SearchHeader(model,::back)
+            SearchHeader(model,::back,asTab)
             SearchLanding(home,model,editing)
         }
         if(model.mode==SearchMode.RANKING || model.rankingBehind) {
@@ -79,7 +81,7 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
     gallery?.let { Gallery(it) { gallery=null } }
 }
 
-@Composable private fun SearchHeader(m: SearchModel,back: ()->Unit) {
+@Composable private fun SearchHeader(m: SearchModel,back: ()->Unit,asTab:Boolean=false) {
     val active=m.mode==SearchMode.EDIT
     val focus=remember { FocusRequester() }
     val keyboard=LocalSoftwareKeyboardController.current
@@ -94,11 +96,21 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
         }
     }
     val foreground=LocalForeground.current
-    LaunchedEffect(active,foreground) {
+    val manager=LocalFocusManager.current
+    var focused by remember { mutableStateOf(false) }
+    // The landing tab should settle at full height, including on a swipe.
+    // Opening the field or tapping Search again is an explicit request to type.
+    LaunchedEffect(active,foreground,m.focusRequested) {
         if(active && foreground) {
-            focus.requestFocus()
-            keyboard?.show()
-        } else keyboard?.hide()
+            if(!asTab || m.focusRequested) {
+                focus.requestFocus()
+                keyboard?.show()
+                m.focusRequested=false
+            }
+        } else if(focused) {
+            manager.clearFocus()
+            keyboard?.hide()
+        }
     }
     val night=LocalPalette.current.night
     Box(Modifier.fillMaxWidth().height(56.dp).background(Toolbar).padding(start=8.dp,end=8.dp,top=4.dp,bottom=8.dp)) {
@@ -113,7 +125,7 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
                         field=next
                         if(next.text!=m.input) m.type(next.text)
                     }
-                },Modifier.weight(1f).focusRequester(focus),singleLine=true,
+                },Modifier.weight(1f).focusRequester(focus).onFocusChanged { focused=it.isFocused },singleLine=true,
                     textStyle=TextStyle(color=Strong,fontSize=16.sp),cursorBrush=SolidColor(Aqua),
                     keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
                     keyboardActions=KeyboardActions(onSearch={send()}),

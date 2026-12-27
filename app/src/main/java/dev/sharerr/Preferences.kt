@@ -10,9 +10,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class Option(val initial: Boolean = false) {
-    AVATARS(true), BADGES(true), BOLD(true), CARDS(true), ACTIONS(true), SOURCE(true),
-    DIVIDERS, THEMED_NAMES, INDENT, PRELOAD(true), SHOW_MEDIA(true),
-    SHOW_COMMENT_PHOTO(true), DIM_IMAGES, TAP_CLOSE(true), DRAG_CLOSE(true), ORIGINAL(true),
+    AVATARS(true), BADGES(true), CARDS(true), ACTIONS(true), SOURCE(true),
+    // Read and round-trip old style keys. Rendering no longer depends on them.
+    BOLD(true), INDENT, DIVIDERS,
+    THEMED_NAMES, PRELOAD(true), SHOW_MEDIA(true),
+    SHOW_COMMENT_PHOTO(true), DIM_IMAGES(true), TAP_CLOSE(true), DRAG_CLOSE(true), ORIGINAL(true),
     MOVIE_MUTED(true), PLAY_NEXT(true), FAB_LEFT, HIDE_NAV(true), SWIPE_BACK(true),
     FILTER(true), HIDE_REPOSTS, FILTER_QUOTED(true), FILTER_COMMENTS(true), FILTER_PROFILES(true),
     UNREAD(true), MENTIONS(true), COMMENTS(true), LIKES(true), DIRECT(true), SYSTEM_ALERTS,
@@ -38,6 +40,14 @@ data class Preferences(
 ) {
     operator fun get(option: Option) = flags[option] ?: option.initial
     fun with(option: Option, on: Boolean) = copy(flags=flags+(option to on))
+    internal fun withTheme(name:String):Preferences {
+        val dark=name in nights
+        val nextMode=when(mode) {
+            "系统","定时" -> mode
+            else -> if(dark) "夜间" else "日间"
+        }
+        return if(dark) copy(mode=nextMode,night=name) else copy(mode=nextMode,day=name)
+    }
     fun choice(name:String,fallback:String)=choices[name] ?: fallback
     fun number(name:String,fallback:Int)=choices[name]?.toIntOrNull() ?: fallback
     fun with(name:String,value:String)=copy(choices=choices+(name to value))

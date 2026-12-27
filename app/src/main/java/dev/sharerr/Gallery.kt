@@ -1,5 +1,7 @@
 package dev.sharerr
 
+import android.content.ComponentName
+import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -164,6 +166,8 @@ private fun Modifier.photoFlight(from: Rect?, progress: Float, aspect: Float, ro
                     mutableFloatStateOf(if(size!=null && size.height>0f && size.width>0f) size.width/size.height else 0f)
                 }
                 var actions by remember { mutableStateOf(false) }
+                var sharing by remember { mutableStateOf(false) }
+                val pageScope=rememberCoroutineScope()
                 var reload by remember { mutableIntStateOf(0) }
                 val thumbnail = value.thumbnails.getOrNull(i) ?: value.photos[i]
                 val url = if (fallback) thumbnail else value.photos[i]
@@ -244,30 +248,44 @@ private fun Modifier.photoFlight(from: Rect?, progress: Float, aspect: Float, ro
                             else {failed=true;loading=false}
                         })
                     }
-                    if (loading && progress>=1f) CircularProgressIndicator(Modifier.size(24.dp),color=Color.White,strokeWidth=2.dp)
+                    if ((loading || sharing) && progress>=1f) CircularProgressIndicator(Modifier.size(24.dp),color=Color.White,strokeWidth=2.dp)
                     if (failed && progress>=1f) Button(onClick=::retry) { Text("图片加载失败，重试") }
                     if (fallback && !failed && !loading && progress>=1f)
                         TextButton(onClick=::retry,modifier=Modifier.align(Alignment.BottomStart)
                             .navigationBarsPadding().padding(6.dp)) { Text(if(originalFailed) "重试原图" else "查看原图") }
-                    if (actions) AlertDialog(onDismissRequest={actions=false},confirmButton={},
-                        text={
-                            Column {
-                                DropdownMenuItem(text={Text("保存原图")},enabled=!loading && !failed && !fallback,
-                                    onClick={
-                                        actions=false
-                                        pendingUrl=url
-                                        val ext = url.substringBefore('?').substringAfterLast('.').lowercase()
-                                            .takeIf { it in setOf("png","gif","webp","jpg","jpeg","avif") } ?: "jpg"
-                                        save.launch("ShareRR_${System.currentTimeMillis()}.$ext")
-                                    })
-                                DropdownMenuItem(text={Text(if (scale>1f) "恢复大小" else "放大查看")},onClick={
-                                    actions=false
-                                    scale=if (scale>1f) 1f else maxOf(fitWidth(),2f)
-                                    pan=clamp(Offset(0f,h*scale))
-                                })
-                                DropdownMenuItem(text={Text("重新加载原图")},onClick={actions=false; retry()})
+                    if (actions) ActionListDialog({actions=false}) {
+                        val ready=!loading && !failed && !sharing
+                        if(fallback) ActionListItem(if(originalFailed) "重试原图" else "查看原图",!sharing) {
+                            actions=false
+                            retry()
+                        }
+                        ActionListItem("分享图片",ready) {
+                            actions=false
+                            sharing=true
+                            pageScope.launch {
+                                try {
+                                    val send=galleryShareIntent(context,url)
+                                    if(pager.currentPage!=i || flight.leaving) return@launch
+                                    val chooser=Intent.createChooser(send,"分享图片").apply {
+                                        putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,arrayOf(ComponentName(context,MainActivity::class.java)))
+                                    }
+                                    context.startActivity(chooser)
+                                } catch(cancel:CancellationException) { throw cancel }
+                                catch(_:Exception) {
+                                    if(pager.currentPage==i && !flight.leaving)
+                                        Toast.makeText(context,"无法分享图片，请重新加载后重试",Toast.LENGTH_SHORT).show()
+                                } finally { sharing=false }
                             }
-                        })
+                        }
+                        ActionListItem("保存原图",ready && !fallback) {
+                            actions=false
+                            pendingUrl=url
+                            val ext = url.substringBefore('?').substringAfterLast('.').lowercase()
+                                .takeIf { it in setOf("png","gif","webp","jpg","jpeg","avif") } ?: "jpg"
+                            save.launch("ShareRR_${System.currentTimeMillis()}.$ext")
+                        }
+                        if(!fallback) ActionListItem("重新加载原图",!sharing) { actions=false;retry() }
+                    }
                 }
             }
             if(progress>=1f) Text("${pager.currentPage+1}/${value.photos.size}",Modifier.align(Alignment.BottomCenter)

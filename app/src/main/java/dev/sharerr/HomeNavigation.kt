@@ -41,38 +41,52 @@ internal class FeedBarScroll(private val threshold:Float):NestedScrollConnection
     home:HomeModel,tabs:List<String>,enabled:Boolean,drawer:()->Unit,
     timeline:@Composable BoxScope.()->Unit
 ) {
-    val center=home.messages
-    if(center==null) {
-        Box(Modifier.fillMaxSize(),content=timeline)
-        return
-    }
-    // Other configurable items keep their shortcut actions.
-    val messages=tabs.indexOf("消息")
-    val feedPage=if(messages in 0 until tabs.indexOf("时间线")) 1 else 0
-    val target=if(center.visible) 1-feedPage else feedPage
-    val foreground by rememberUpdatedState(LocalForeground.current)
-    val active=foreground && enabled
-    BackHandler(active && center.visible) { center.visible=false }
-    key(feedPage) {
-        val pager=rememberPagerState(initialPage=target) { 2 }
+    val configured=remember(tabs) { homePages(tabs) }
+    // A notification can still open the inbox when it was removed from the bar.
+    val pages=if(home.homeTab=="消息" && "消息" !in configured) configured+"消息" else configured
+    val target=pages.indexOf(home.homeTab).takeIf { it>=0 } ?: pages.indexOf("时间线")
+    val foreground by rememberUpdatedState(LocalForeground.current && enabled)
+    fun toFeed()=home.selectTab("时间线")
+    BackHandler(foreground && home.homeTab!="时间线",onBack=::toFeed)
+    LaunchedEffect(pages) { home.keepTabs(pages) }
+    key(pages) {
+        val pager=rememberPagerState(initialPage=target) { pages.size }
         LaunchedEffect(pager,target) {
-            // Keep observing if the user interrupts a tab animation with a drag.
-            launch { pager.animateScrollToPage(target,animationSpec=tween(300)) }.join()
+            // A tap sets its destination up front. A drag commits only after settling,
+            // so passing through a page neither requests focus nor starts its first load.
+            if(pager.currentPage!=target || pager.currentPageOffsetFraction!=0f)
+                launch { pager.animateScrollToPage(target,animationSpec=tween(300)) }.join()
             snapshotFlow { if(pager.isScrollInProgress) null else pager.currentPage }.collect { page ->
                 if(page!=null && page!=target) {
-                    // A different destination may have opened during the fling.
                     if(!foreground) pager.scrollToPage(target)
-                    else if(page==feedPage) center.visible=false
-                    else home.openMessages()
+                    else home.selectTab(pages[page])
                 }
             }
         }
-        HorizontalPager(pager,Modifier.fillMaxSize(),
-            userScrollEnabled=active && (messages>=0 || center.visible)) { index ->
-            val semantics=if(index==target) Modifier else Modifier.clearAndSetSemantics {}
-            Box(Modifier.fillMaxSize().then(semantics)) {
-                if(index==feedPage) timeline()
-                else MessageHome(home,center,Modifier.fillMaxSize().padding(bottom=homeBarHeight).background(Back),drawer)
+        HorizontalPager(pager,Modifier.fillMaxSize(),key={pages[it]},
+            userScrollEnabled=foreground && pages.size>1) { index ->
+            val title=pages[index]
+            val selected=index==target
+            val active=foreground && selected && pager.settledPage==index
+            val semantics=if(selected) Modifier else Modifier.clearAndSetSemantics {}
+            CompositionLocalProvider(LocalForeground provides active,LocalExit provides ::toFeed) {
+                Box(Modifier.fillMaxSize().then(semantics)) {
+                    if(title=="时间线") timeline()
+                    else Box(Modifier.fillMaxSize().padding(bottom=homeBarHeight).background(Back)) {
+                        if(title=="消息") {
+                            home.messages?.let { MessageHome(home,it,Modifier.fillMaxSize(),drawer) }
+                        } else {
+                            LaunchedEffect(title) { home.prepareTab(title) }
+                            when(val page=home.tabPage(title)) {
+                                is SearchModel -> SearchScreen(home,page,asTab=true)
+                                is LibraryModel -> LibraryScreen(home,page)
+                                is DraftDestination -> DraftList(home,page)
+                                is ProfileModel -> ProfileScreen(home,page,remember(page) { MotionSite() },inHome=true)
+                                is ScanPage -> Scanner(home)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -97,7 +97,7 @@ class MainActivity : ComponentActivity() {
     ObserveMessages(model)
     val page = model.page
     val user = model.user
-    val top=model.current
+    val top=model.overlay
     val foreground=page==null && !model.managing && user!=null
     val settings=foreground && model.settingsPage!=null
     val editor=if(foreground && !settings) model.detail?.editor ?: model.editor else null
@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
     CompositionLocalProvider(LocalCardFlight provides flight,LocalLaunchSites provides sites) {
         Box(Modifier.fillMaxSize().background(Toolbar).watchLaunches(sites)) {
             if(user!=null) {
-                val layers=if(top!=null) listOf(model.previous,top) else listOf(null)
+                val layers=if(top!=null) listOf(model.underlay,top) else listOf(null)
                 for(dest in layers) key(dest) {
                     val active=model.movie==null && model.linkedPhotos==null && dest===top && foreground && !settings && editor==null
                     val semantics=if(active) Modifier else Modifier.clearAndSetSemantics {}

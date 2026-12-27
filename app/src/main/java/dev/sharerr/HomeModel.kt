@@ -97,7 +97,7 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
     }
     fun closeMovie() {
         movie = null
-        if (details.isEmpty()) { detailReader.close(); people.close() }
+        releaseReaders()
     }
     fun openStatus(link: String) {
         val id = statusId(link) ?: return
@@ -110,8 +110,63 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
     val settings=PreferenceStore(app,store.namespace+"-reader")
     var settingsPage by mutableStateOf<SettingsPage?>(null)
     private val details = mutableStateListOf<Destination>()
-    val current get()=details.lastOrNull()
-    val previous get()=details.getOrNull(details.lastIndex-1)
+    // Home pages live below the detail stack. Keep them account-scoped even when
+    // the pager disposes a distant page or a second detail replaces its source.
+    private val tabPages=mutableStateMapOf<String,Destination>()
+    internal var homeTab by mutableStateOf("时间线")
+        private set
+    internal val overlay get()=details.lastOrNull()
+    internal val underlay get()=details.getOrNull(details.lastIndex-1)
+    val current get()=overlay ?: tabPages[homeTab]
+    val previous get()=underlay ?: if(details.size==1) tabPages[homeTab] else null
+    private val destinations get()=details+tabPages.values
+    internal fun tabPage(title:String)=tabPages[title]
+
+    // Pager prefetch may prepare a UI, but must not fetch data or record a visit.
+    internal fun prepareTab(title:String):Destination? {
+        tabPages[title]?.let { return it }
+        val account=user ?: return null
+        val result=when(title) {
+            "搜索" -> SearchModel(account,editorSearch() ?: return null,searchStore(account.uid),
+                viewModelScope,{settings.config},autoLoad=false)
+            "我的微博" -> profilePage(account,account.uid,account.name,account.avatar,null,autoLoad=false)
+            "草稿箱" -> DraftDestination(publishStore(account.uid))
+            "扫一扫" -> ScanPage()
+            else -> {
+                val shelf=when(title) {
+                    "收藏" -> Shelf.FAVORITES
+                    "浏览历史" -> Shelf.HISTORY
+                    "特别关注" -> Shelf.SPECIAL
+                    "热门微博" -> Shelf.HOT
+                    else -> return null
+                }
+                LibraryModel(LibraryQuery(shelf),account,history,collections,viewModelScope,flags,autoLoad=false)
+            }
+        }
+        tabPages[title]=result
+        return result
+    }
+
+    internal fun selectTab(title:String) {
+        if(user==null || title=="发微博" || title !in bottomItems) return
+        homeTab=title
+        if(title=="消息") {
+            messages?.let {
+                it.fetch(InboxKind.CHATS)
+                if(settings.config[Option.UNREAD]) it.poll()
+            }
+        } else when(val tab=prepareTab(title)) {
+            is SearchModel -> tab.enterTab()
+            is ProfileModel -> if(tab.initialLoading) tab.fetch(true)
+            is LibraryModel -> if(!tab.started || tab.local) tab.fetch(true)
+            is DraftDestination -> tab.revision++
+        }
+    }
+
+    internal fun keepTabs(titles:List<String>) {
+        if(homeTab !in titles) homeTab="时间线"
+        (tabPages.keys-titles.toSet()).forEach { tabPages.remove(it)?.close() }
+    }
     var messages by mutableStateOf<MessageCenter?>(null)
         private set
     val live get()=web is WeiboWeb
@@ -119,11 +174,7 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
         if (user==null || page!=null || movie!=null || editor!=null || detail?.editor!=null) return
         clearDetails()
         managing=false
-        messages?.let {
-            it.visible=true
-            it.fetch(InboxKind.CHATS)
-            if (settings.config[Option.UNREAD]) it.poll()
-        }
+        selectTab("消息")
     }
     private fun searchStore(uid: String)=SearchStore(getApplication(),store.namespace,uid)
     internal fun searchTopic(title:String) {
@@ -166,7 +217,7 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
     internal var editor by mutableStateOf<PublishModel?>(null)
         private set
     internal fun publishStore(uid:String)=PublishStore(getApplication(),store.namespace,uid)
-    internal fun editorSearch():SearchApi?=if(live) WeiboWeb(getApplication<Application>()) else web as? SearchApi
+    internal fun editorSearch():SearchApi?=if(live) WeiboWeb(getApplication<Application>()) else web as? SearchApi ?: detailReader as? SearchApi
     internal var incoming by mutableStateOf<SharedInput?>(null)
     internal fun stories(video:Boolean) {if(user!=null) details.add(StoryPage(video))}
     internal fun read(f:Feature,by:String,origin:androidx.compose.ui.geometry.Rect?=null) {
@@ -256,7 +307,7 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
     }
     fun writePost() {
         val active=user ?: return
-        if(editor!=null || current!=null) return
+        if(editor!=null || overlay!=null) return
         editor=PublishModel(active,null,null,"",detailReader,viewModelScope) { sent ->
             editor=null
             if(sent && active.sameSession(user)) {
@@ -266,11 +317,11 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
         }
     }
     val detail get() = details.lastOrNull() as? DetailModel
-    val profile get() = details.lastOrNull() as? ProfileModel
+    val profile get() = current as? ProfileModel
     internal fun pinLocal(row:Post) {
         if(row.authorId!=user?.uid || !row.id.matches(digits)) return
         flags.pin(if(flags.pinned==row.id) "" else row.id)
-        details.filterIsInstance<ProfileModel>().filter {it.seed.uid==row.authorId}.forEach {
+        destinations.filterIsInstance<ProfileModel>().filter {it.seed.uid==row.authorId}.forEach {
             it.pinned=row.takeIf {flags.pinned==row.id}
         }
         notify(if(flags.pinned==row.id) "已在本机个人主页置顶" else "已取消本机置顶")
@@ -278,11 +329,15 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
     fun showPerson(uid: String, name: String="", face: String="", origin: androidx.compose.ui.geometry.Rect?=null) {
         val account=user ?: return
         if (!uid.matches(digits) || uid=="0" || profile?.person?.uid==uid) return
+        details.add(profilePage(account,uid,name,face,origin))
+    }
+    private fun profilePage(account:Account,uid:String,name:String,face:String,
+                            origin:androidx.compose.ui.geometry.Rect?,autoLoad:Boolean=true):ProfileModel {
         val known=(listOfNotNull(detail?.post)+timeline.posts).flatMap { listOfNotNull(it,it.repost) }
             .filter { it.authorId == uid }.distinctBy { it.id }
         val first=known.firstOrNull()
         val seed=Person(uid,name.ifBlank { first?.author ?: "个人主页" },face.ifBlank { first?.avatar.orEmpty() })
-        val profile=ProfileModel(seed,account,people,viewModelScope,known,origin,localPin={ rows ->
+        return ProfileModel(seed,account,people,viewModelScope,known,origin,autoLoad=autoLoad,localPin={ rows ->
             val id=flags.pinned
             if(uid==account.uid && id.isNotEmpty()) {
                 val candidate=rows.firstOrNull {it.id==id} ?: known.firstOrNull {it.id==id} ?: detailReader.show(account,id)
@@ -291,7 +346,6 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
         }) {
             if(account.sameSession(user) && settings.config[Option.BROWSE_HISTORY]) history.visit(account.uid,it)
         }
-        details.add(profile)
     }
     fun showPost(post: Post, tab: Section = Section.COMMENT,origin: CardOrigin?=null) {
         val active = user ?: return
@@ -302,7 +356,7 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
         }) { changed -> if(active.sameSession(user)) reflect(changed) })
     }
     internal fun reflect(changed:Post) {
-        details.forEach {
+        destinations.forEach {
             when(it) {
                 is SearchModel -> it.lists.values.forEach { list -> list.replace(changed) }
                 is ProfileModel -> it.reflect(changed)
@@ -358,7 +412,7 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
             if(flags.pinned==post.id) flags.pin("")
             if(detail?.post?.id==post.id) closePost()
             updateFeeds(post.id) { rows -> rows.filterNot { it.id==post.id } }
-            details.forEach {
+            destinations.forEach {
                 when(it) {
                     is ProfileModel -> it.removePost(post.id)
                     is LibraryModel -> it.update(post,true)
@@ -376,25 +430,32 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
         applyChange("fav-"+post.id,Submission("/api/statuses/"+url,mapOf("id" to post.id))) {
             reflect(post.copy(favorited=!post.favorited))
             notify(if(post.favorited) "已取消收藏" else "已收藏")
-            details.filterIsInstance<LibraryModel>().filter { it.kind==Shelf.FAVORITES }.forEach { it.fetch(true) }
+            destinations.filterIsInstance<LibraryModel>().filter { it.kind==Shelf.FAVORITES }.forEach { it.fetch(true) }
         }
     }
     internal fun follow(person:Person) {
         if(!person.uid.matches(digits) || person.uid==user?.uid) return
         val path=if(person.following) "destory" else "create"
         applyChange("follow-"+person.uid,Submission("/api/friendships/"+path,mapOf("uid" to person.uid))) {
-            details.filterIsInstance<ProfileModel>().forEach {
+            destinations.filterIsInstance<ProfileModel>().forEach {
                 if(it.person.uid==person.uid) it.setFollowed(!person.following)
             }
-            details.filterIsInstance<LibraryModel>().forEach { it.follow(person.uid,!person.following) }
+            destinations.filterIsInstance<LibraryModel>().forEach { it.follow(person.uid,!person.following) }
             notify(if(person.following) "已取消关注" else "已关注")
         }
     }
     fun closePost() {
         if (details.isNotEmpty()) details.removeAt(details.lastIndex).close()
-        if (details.isEmpty()) { detailReader.close(); people.close() }
+        else if(homeTab!="时间线") selectTab("时间线")
+        releaseReaders()
+    }
+    private fun releaseReaders() {
+        if(details.isNotEmpty()) return
+        if(tabPages.values.none { it is LibraryModel }) detailReader.close()
+        if(tabPages.values.none { it is ProfileModel }) people.close()
     }
     private fun clearDetails() {
+        keepTabs(emptyList())
         linkedPhotos=null
         editor?.close()
         editor=null
@@ -439,7 +500,6 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
                 center.checkAfterReading={settings.config[Option.UNREAD]}
             } }
         }
-        messages?.visible=false
         user = a
         settings.select(a.uid)
         flags.select(a.uid)
@@ -784,7 +844,7 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
                     WebSync.PROFILE -> if(owner is ProfileModel) owner.afterWeb { person ->
                         if(stillHere()) {
                             if(person.uid==a.uid) refreshIdentity(a,person)
-                            else details.filterIsInstance<LibraryModel>().forEach { it.follow(person.uid,person.following) }
+                            else destinations.filterIsInstance<LibraryModel>().forEach { it.follow(person.uid,person.following) }
                         }
                     }
                 }

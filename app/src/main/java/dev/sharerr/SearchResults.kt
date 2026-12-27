@@ -71,7 +71,7 @@ import kotlinx.coroutines.launch
     val filter=page.filter
     val rows=remember(page.rows,filter,visibility) { filter.apply(page.rows,visibility) }
     val scroll=page.list
-    val active=home.current===m && page.kind==m.selected
+    val active=LocalForeground.current && home.current===m && page.kind==m.selected
     val near by remember(scroll) { derivedStateOf {
         val info=scroll.layoutInfo
         scroll.canScrollBackward && (info.visibleItemsInfo.lastOrNull()?.index ?: -1)>=info.totalItemsCount-3

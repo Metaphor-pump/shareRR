@@ -99,7 +99,7 @@ enum class ProfileTab(val label: String) { ABOUT("关于"), POSTS("微博"), ALB
 class ProfileModel(
     val seed: Person, val account: Account, private val api: ProfileApi, owner: CoroutineScope,
     private val known: List<Post>, val origin: androidx.compose.ui.geometry.Rect?=null,
-    private val localPin:suspend (List<Post>)->Post?={null},private val visit:(Person)->Unit={}
+    private val localPin:suspend (List<Post>)->Post?={null},autoLoad:Boolean=true,private val visit:(Person)->Unit={}
 ): Destination {
     private val jobs=CoroutineScope(owner.coroutineContext + SupervisorJob(owner.coroutineContext.job))
     // The source timeline is not a profile page. It can be missing pinned posts,
@@ -205,7 +205,7 @@ class ProfileModel(
         nextRefresh=fresh
         fetch(true)
     }
-    init { fetch(true) }
+    init { if(autoLoad) fetch(true) }
     fun fetch(reset: Boolean=false) {
         if (busy || (!reset && !more)) return
         val onFresh=if(reset) nextRefresh.also { nextRefresh=null } else null

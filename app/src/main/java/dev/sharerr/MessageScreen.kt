@@ -68,7 +68,7 @@ import kotlinx.coroutines.launch
     fun endSearch() { searching=false; search="" }
     fun startSearch() { searching=true; list.list.requestScrollToItem(0) }
     fun refresh() { center.fetch(InboxKind.CHATS); if(prefs[Option.UNREAD]) center.poll() }
-    // The pager may compose this page during a cancelled swipe. Only openMessages
+    // The pager may compose this page during a cancelled swipe. Only selecting the tab
     // starts the first request after a tap or a committed page change.
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().height(56.dp).background(Toolbar).padding(horizontal=4.dp),
@@ -161,8 +161,9 @@ import kotlinx.coroutines.launch
             }
         }
     }
-    BackHandler(center.visible && mode!="消息") {mode="消息"}
-    BackHandler(center.visible && searching) { endSearch() }
+    val active=LocalForeground.current
+    BackHandler(active && mode!="消息") {mode="消息"}
+    BackHandler(active && searching) { endSearch() }
 }
 
 @Composable private fun ConversationRow(home: HomeModel,item: InboxItem,options:(()->Unit)?=null) {

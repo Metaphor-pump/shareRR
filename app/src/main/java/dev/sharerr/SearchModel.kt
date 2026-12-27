@@ -75,7 +75,8 @@ class SearchList(val kind: SearchKind) {
 }
 
 class SearchModel(private val account: Account,private val api: SearchApi,private val store: SearchStorage,
-                  owner: CoroutineScope,private val config: ()->Preferences,initial: String="",kind:SearchKind?=null,val fromTopic:Boolean=false): Destination {
+                  owner: CoroutineScope,private val config: ()->Preferences,initial: String="",kind:SearchKind?=null,val fromTopic:Boolean=false,
+                  autoLoad:Boolean=true): Destination {
     private val jobs=CoroutineScope(owner.coroutineContext+SupervisorJob(owner.coroutineContext.job))
     private var resultJob: Job?=null
     private var suggestJob: Job?=null
@@ -88,6 +89,7 @@ class SearchModel(private val account: Account,private val api: SearchApi,privat
     var history by mutableStateOf(store.history())
         private set
     var expanded by mutableStateOf(false)
+    internal var focusRequested by mutableStateOf(false)
     var input by mutableStateOf("")
         private set
     var hints by mutableStateOf(SearchHints())
@@ -119,7 +121,13 @@ class SearchModel(private val account: Account,private val api: SearchApi,privat
     private fun newLists()=SearchKind.entries.associateWith { SearchList(it) }
     init {
         if(initial.isNotBlank()) submit(initial,kind)
-        else if(!config()[Option.HIDE_HOT_SEARCH]) refreshHot(false)
+        else if(autoLoad && !config()[Option.HIDE_HOT_SEARCH]) refreshHot(false)
+    }
+
+    // A pager can measure a neighbour on a cancelled swipe. Load hot searches only on entry.
+    internal fun enterTab() {
+        history=store.history()
+        if(mode==SearchMode.EDIT && input.isBlank() && !config()[Option.HIDE_HOT_SEARCH]) refreshHot(false)
     }
 
     private fun stopHints() {
@@ -142,10 +150,13 @@ class SearchModel(private val account: Account,private val api: SearchApi,privat
         stopHints()
         mode=SearchMode.EDIT
         returnFromEdit=SearchMode.EDIT
+        focusRequested=false
         input=""
         if(!config()[Option.HIDE_HOT_SEARCH]) refreshHot(false)
     }
     fun edit() {
+        if(mode==SearchMode.RANKING) editHome()
+        focusRequested=true
         if(mode!=SearchMode.RESULTS) return
         stopResults()
         returnFromEdit=mode

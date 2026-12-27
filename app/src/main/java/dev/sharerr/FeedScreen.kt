@@ -7,6 +7,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
@@ -43,7 +45,9 @@ private val feedRefreshThreshold=56.dp
     var menu by remember { mutableStateOf(Menu.NONE) }
     val scope = rememberCoroutineScope()
     val center=m.messages
-    val inbox=center?.visible==true
+    val onFeed=m.homeTab=="时间线"
+    val active=LocalForeground.current && onFeed
+    val sites=LocalLaunchSites.current
     val group = m.group
     val prefs=LocalPrefs.current
     val visibility=LocalVisibility.current
@@ -121,20 +125,23 @@ private val feedRefreshThreshold=56.dp
     val tabs=remember(prefs) { prefs.navigation(true) }
     val hideOnScroll=prefs[Option.HIDE_NAV]
     val threshold=with(LocalDensity.current) { 10.dp.toPx() }
-    val barScroll=remember(list,inbox,hideOnScroll,threshold) { FeedBarScroll(threshold) }
-    val hideBottom=hideOnScroll && !inbox && menu==Menu.NONE && barScroll.hidden && list.canScrollBackward
+    val barScroll=remember(list,onFeed,hideOnScroll,threshold) { FeedBarScroll(threshold) }
+    val hideBottom=hideOnScroll && onFeed && menu==Menu.NONE && barScroll.hidden && list.canScrollBackward
     val slide=animateFloatAsState(if(hideBottom) 1f else 0f,tween(300),label="时间线底栏")
-    val reversed=tabs.indexOf("消息") in 0 until tabs.indexOf("时间线")
+    val first=homePages(tabs).first()
     HomeDrawer(enabled=LocalForeground.current && menu==Menu.NONE && photo==null,
-        swipeToOpen=!inbox,edgeOnly=reversed,drawerContent={
+        swipeToOpen=onFeed,edgeOnly=first!="时间线",drawerContent={
         ModalDrawerSheet(Modifier.fillMaxWidth(.70f),drawerContainerColor=Back,drawerShape=androidx.compose.ui.graphics.RectangleShape,
             windowInsets=WindowInsets(0)) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 Column(Modifier.fillMaxWidth().height(134.dp).background(androidx.compose.ui.graphics.Brush.linearGradient(
                     listOf(Back,androidx.compose.ui.graphics.lerp(Back,Color.Black,.48f))))
                     .padding(start=16.dp,end=12.dp,top=14.dp)) {
-                    AuthorAvatar(m,a.uid,a.name,a.avatar,Modifier.size(44.dp))
-                    Row(Modifier.fillMaxWidth().height(52.dp).clickable { m.managing=true },
+                    Avatar(a.avatar,a.name,Modifier.size(44.dp).clickable(onClickLabel="查看个人主页") {
+                        sites.fromDrawer()
+                        m.showPerson(a.uid,a.name,a.avatar)
+                    },a.uid)
+                    Row(Modifier.fillMaxWidth().height(52.dp).clickable { sites.fromDrawer();m.managing=true },
                         verticalAlignment=Alignment.CenterVertically) {
                         Text(a.name,Modifier.weight(1f),color=Strong,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                         Icon(Icons.Default.ArrowDropDown,"账号管理",tint=Strong)
@@ -142,7 +149,7 @@ private val feedRefreshThreshold=56.dp
                 }
                 Spacer(Modifier.height(8.dp))
                 prefs.navigation(false).forEach { title ->
-                    NavItem(navIcon(title),title) { m.goTo(title,a) }
+                    NavItem(navIcon(title),title) { sites.fromDrawer();m.goTo(title,a) }
                 }
             }
             Column {
@@ -168,24 +175,12 @@ private val feedRefreshThreshold=56.dp
                     Row(Modifier.fillMaxWidth().height(56.dp).zIndex(1f).background(Toolbar).padding(horizontal=4.dp),
                         verticalAlignment=Alignment.CenterVertically) {
                         ToolIcon(Icons.Default.Menu,"打开侧栏") {menu=Menu.NONE;openDrawer()}
-                        Row(Modifier.weight(1f).fillMaxHeight().titleTaps { second ->
-                            val shown=menu==Menu.GROUPS
-                            menu=if(shown) Menu.NONE else Menu.GROUPS
-                            if(shown && second) refresh()
-                        }.padding(start=8.dp),
-                            verticalAlignment=Alignment.CenterVertically) {
-                            Text(group.title,Modifier.weight(1f,fill=false),fontSize=20.sp,color=barText,maxLines=1,overflow=TextOverflow.Ellipsis)
-                            Box(Modifier.width(14.dp),contentAlignment=Alignment.CenterEnd) {
-                                if (waiting) CircularProgressIndicator(Modifier.size(12.dp),color=barText,strokeWidth=1.5.dp)
-                                else Canvas(Modifier.padding(top=10.dp).size(8.dp)) {
-                                    drawPath(androidx.compose.ui.graphics.Path().apply {
-                                        moveTo(size.width,0f);lineTo(size.width,size.height);lineTo(0f,size.height);close()
-                                    },barText)
-                                }
-                            }
+                        key(group.name) {
+                            GroupTitle(group.title,waiting,enabled=active && closed && photo==null,
+                                toggle={menu=if(menu==Menu.GROUPS) Menu.NONE else Menu.GROUPS},
+                                refresh={menu=Menu.NONE;refresh()})
                         }
                         ToolIcon(Icons.Default.Edit,"发微博") { menu=Menu.NONE;m.writePost() }
-                        ToolIcon(Icons.Default.Search,"搜索") { menu=Menu.NONE;m.search() }
                     }
                     Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                         Column(Modifier.fillMaxSize()) {
@@ -259,17 +254,19 @@ private val feedRefreshThreshold=56.dp
                 .graphicsLayer { translationY=size.height*slide.value },color=Toolbar) {
                 Row(Modifier.fillMaxSize().padding(horizontal=if(tabs.size<=3)32.dp else 4.dp)) {
                     for(title in tabs) {
-                        val selected=if(inbox) title=="消息" else title=="时间线"
-                        Box(Modifier.weight(1f).fillMaxHeight().clickable {
+                        val selected=title==m.homeTab
+                        Box(Modifier.weight(1f).fillMaxHeight().selectable(selected,role=Role.Tab) {
                             if(title!="时间线") menu=Menu.NONE
-                            when(title) {
-                                "时间线" -> if(inbox) center.visible=false else tab()
-                                "消息" -> if(inbox) {
-                                    center.chats.list.requestScrollToItem(0)
-                                    center.fetch(InboxKind.CHATS)
-                                    if(prefs[Option.UNREAD]) center.poll()
-                                } else m.openMessages()
-                                else -> m.goTo(title,a)
+                            when {
+                                title=="发微博" -> { sites.fromDrawer();m.writePost() }
+                                !selected -> m.selectTab(title)
+                                title=="时间线" -> tab()
+                                title=="消息" -> {
+                                    center?.chats?.list?.requestScrollToItem(0)
+                                    m.selectTab(title)
+                                }
+                                title=="搜索" -> (m.tabPage(title) as? SearchModel)?.edit()
+                                else -> (m.tabPage(title) as? LibraryModel)?.list?.requestScrollToItem(0)
                             }
                         },contentAlignment=Alignment.Center) {
                             Box {
@@ -340,7 +337,6 @@ private fun HomeModel.goTo(title:String,a:Account) {
         "账号管理" -> managing=true
         "微博网页版" -> open("","微博")
         "重新登录" -> login()
-        "发微博" -> writePost()
         "搜索" -> search()
         "特别关注" -> library(Shelf.SPECIAL)
     }
@@ -405,7 +401,7 @@ internal fun plain(html: String) = decodedText(html).toString().replace("\uFFFC"
             Column(Modifier.padding(start=if (prefs[Option.AVATARS]) 8.dp else 0.dp)) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Text(p.author,color=if (prefs[Option.THEMED_NAMES]) Aqua else Strong,
-                        fontWeight=if (prefs[Option.BOLD]) androidx.compose.ui.text.font.FontWeight.Bold else null,fontSize=14.sp,lineHeight=19.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
+                        fontWeight=androidx.compose.ui.text.font.FontWeight.Bold,fontSize=14.sp,lineHeight=19.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
                         modifier=Modifier.weight(1f,fill=false))
                     IdentityBadges(p.identity)
                 }
@@ -413,7 +409,7 @@ internal fun plain(html: String) = decodedText(html).toString().replace("\uFFFC"
                     fontSize=11.sp,lineHeight=16.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
         }
-        Column(Modifier.padding(start=if (prefs[Option.INDENT]) 55.dp else 11.dp,end=11.dp,top=7.dp)) {
+        Column(Modifier.padding(start=11.dp,end=11.dp,top=7.dp)) {
             Rich(p.html,home,Modifier.fillMaxWidth(),body=true,maxLines=18,card=true)
             MediaPanel(p,false,preview,play)
             FeatureCard(home,p)
@@ -426,7 +422,6 @@ internal fun plain(html: String) = decodedText(html).toString().replace("\uFFFC"
                 FeatureCard(home,inner)
             }
         }
-        if (prefs[Option.DIVIDERS]) HorizontalDivider(color=Back,modifier=Modifier.padding(top=9.dp))
         if (prefs[Option.ACTIONS]) Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically) {
             Stat(Icons.Default.Repeat,p.shares,"转发",repost)
             Stat(Icons.AutoMirrored.Outlined.Chat,p.comments,"评论",comment)

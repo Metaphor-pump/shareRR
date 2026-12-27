@@ -8,6 +8,7 @@ import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import coil3.imageLoader
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -17,6 +18,29 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class PostImageTest {
     private val context=InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test fun gallerySharePreservesAnimatedGifWhenTheUrlSaysJpeg()=runBlocking<Unit> {
+        // Two 1x1 frames with different palette indices.
+        val bytes=("47494638396101000100800000000000ffffff"+
+            "21f904000a0000002c0000000001000100000202440100"+
+            "21f904000a0000002c00000000010001000002024c01003b")
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val url="https://wx1.sinaimg.cn/large/test-${System.nanoTime()}.jpg?x=1"
+        val disk=requireNotNull(context.imageLoader.diskCache)
+        val editor=requireNotNull(disk.openEditor(url))
+        disk.fileSystem.write(editor.metadata) {}
+        disk.fileSystem.write(editor.data) { write(bytes) }
+        editor.commit()
+        try {
+            val send=galleryShareIntent(context,url)
+            assertEquals("image/gif",send.type)
+            val uri=send.clipData!!.getItemAt(0).uri
+            try {
+                assertEquals("image/gif",context.contentResolver.getType(uri))
+                assertArrayEquals(bytes,context.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+            } finally { context.contentResolver.delete(uri,null,null) }
+        } finally { disk.remove(url) }
+    }
 
     private fun checkCode(bitmap:Bitmap,id:String,full:Boolean=false) {
         val w=if(full) bitmap.width else bitmap.width*3/10

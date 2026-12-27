@@ -47,7 +47,7 @@ private val profileTabHeight=48.dp
 private val coverTail=46.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun ProfileScreen(home: HomeModel,model: ProfileModel,target: MotionSite) {
+@Composable internal fun ProfileScreen(home: HomeModel,model: ProfileModel,target: MotionSite,inHome:Boolean=false) {
     val p=model.person
     val prefs=LocalPrefs.current
     val visibility=LocalVisibility.current
@@ -57,13 +57,14 @@ private val coverTail=46.dp
     val tab=ProfileTab.entries[pager.settledPage]
     val list=model.lists.getValue(tab)
     LaunchedEffect(tab) { model.tab=tab }
-    val inset=WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val inset=if(inHome) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bar=inset+56.dp
     val collapse=with(LocalDensity.current) { coverTail.toPx() }
     val pinned by remember(header,collapse) { derivedStateOf { header.value>=collapse } }
     val selected=model.panel(tab)
-    LaunchedEffect(tab,model.initialLoading,p.sections) {
-        if(!model.initialLoading && tab!=ProfileTab.POSTS && tab!=ProfileTab.ABOUT &&
+    val active=LocalForeground.current
+    LaunchedEffect(tab,model.initialLoading,p.sections,active) {
+        if(active && !model.initialLoading && tab!=ProfileTab.POSTS && tab!=ProfileTab.ABOUT &&
             selected?.source!=(p.sections[tab] ?: p.container)) model.loadPanel(tab)
     }
     var preview by remember { mutableStateOf<Preview?>(null) }
@@ -101,9 +102,9 @@ private val coverTail=46.dp
         val info=list.layoutInfo
         list.canScrollBackward && info.totalItemsCount>2 && (info.visibleItemsInfo.lastOrNull()?.index ?: 0)>=info.totalItemsCount-2
     } }
-    LaunchedEffect(near,model.busy,tab,selected?.loading) {
+    LaunchedEffect(near,model.busy,tab,selected?.loading,active) {
         val available=if(selected!=null) !selected.loading && selected.more && selected.error==null else model.error==null && model.more && !model.busy
-        if (prefs[Option.PRELOAD] && tab!=ProfileTab.ABOUT && near && available) model.loadPanel(tab)
+        if (active && prefs[Option.PRELOAD] && tab!=ProfileTab.ABOUT && near && available) model.loadPanel(tab)
     }
     Box(Modifier.fillMaxSize().background(Back)) {
         Box(Modifier.fillMaxWidth().height(bar+coverTail)

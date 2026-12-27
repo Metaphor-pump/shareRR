@@ -668,9 +668,9 @@ class DetailDeviceTest {
                 tap("消息",exact=true)
                 bounds("收到的评论")
                 slide(.11f)
-                scenario.onActivity {assertTrue(model.messages!!.visible)}
+                scenario.onActivity {assertEquals("消息",model.homeTab)}
                 slide(.65f)
-                scenario.onActivity {assertFalse(model.messages!!.visible)}
+                scenario.onActivity {assertEquals("时间线",model.homeTab)}
                 bounds("正文摘要")
             } finally {store.discard(account);store.saveAccounts(emptyList(),"")}
         }
@@ -904,6 +904,188 @@ class DetailDeviceTest {
         }
     }
 
+    private fun dragHome(dx:Float,during:()->Unit={}) {
+        val metrics=inst.targetContext.resources.displayMetrics
+        val start=SystemClock.uptimeMillis()
+        fun event(action:Int,i:Int) {
+            val e=MotionEvent.obtain(start,SystemClock.uptimeMillis(),action,
+                metrics.widthPixels*(.5f-dx/2+dx*i/14),metrics.heightPixels*.38f,0)
+            inst.sendPointerSync(e)
+            e.recycle()
+            SystemClock.sleep(16)
+        }
+        event(MotionEvent.ACTION_DOWN,0)
+        for(i in 1..14) event(MotionEvent.ACTION_MOVE,i)
+        SystemClock.sleep(180)
+        during()
+        event(MotionEvent.ACTION_UP,14)
+        SystemClock.sleep(650)
+    }
+
+    @Test fun drawerLinksSettingsAndTheirChildrenSlideAsWholePages() {
+        val store=LocalStore(inst.targetContext,"test-$profile")
+        store.saveAccounts(listOf(account),account.uid)
+        val width=inst.targetContext.resources.displayMetrics.widthPixels
+        fun checkSlide() {
+            SystemClock.sleep(350)
+            val before=bounds("返回",true)
+            dragHome(.17f) {
+                val moving=bounds("返回",true)
+                assertEquals(before.width(),moving.width())
+                assertEquals(before.centerY(),moving.centerY())
+                assertTrue("Back arrow must translate horizontally: $before -> $moving",
+                    (moving.centerX()-before.centerX()) in (width*.09f).toInt()..(width*.20f).toInt())
+            }
+            assertEquals(before,bounds("返回",true))
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            try {
+                scenario.onActivity { activity ->
+                    val model=HomeModel(activity.application,api,store,api,api)
+                    activity.setContent { ReaderTheme(model.settings) { ShareApp(model) } }
+                }
+                bounds("正文摘要")
+                tap("打开侧栏")
+                tap("草稿箱",exact=true)
+                bounds("暂无草稿")
+                checkSlide()
+                tap("返回")
+                tap("设置",exact=true)
+                bounds("外观与布局")
+                checkSlide()
+                tap("首页与导航")
+                bounds("悬浮按钮位置")
+                checkSlide()
+                tap("底栏项目及排序")
+                checkSlide()
+                tap("返回")
+                bounds("悬浮按钮位置")
+                tap("返回")
+                bounds("外观与布局")
+                tap("返回")
+                bounds("夜间模式")
+            } finally {
+                store.discard(account)
+                store.saveAccounts(emptyList(),"")
+            }
+        }
+    }
+
+    @Test fun customHomePagesSwipeWithoutOpeningAnOverlayOrFetchingNeighbours() {
+        val store=LocalStore(inst.targetContext,"test-$profile")
+        store.saveAccounts(listOf(account),account.uid)
+        val calls=mutableListOf<String>()
+        val web=object:Weibo by api,SearchApi by api {
+            override suspend fun hot(account: Account):List<HotBoard> {
+                calls+="热搜"
+                return api.hot(account)
+            }
+            override fun close() {}
+        }
+        val lists=object:DetailApi by api,LibraryApi {
+            override suspend fun library(account:Account,query:LibraryQuery):JSONObject {
+                calls+=query.kind.label
+                return JSONObject("""{"ok":1,"data":{"cards":[{"mblog":{"id":999,"text":"内容来自${query.kind.label}","user":$author}}],"maxPage":1}}""")
+            }
+            override suspend fun memberships(account:Account,uid:String)=error("不涉及关系操作")
+        }
+        val people=object:ProfileApi by api {
+            override suspend fun person(account:Account,uid:String):Person {
+                calls+="我的主页"
+                return api.person(account,uid)
+            }
+        }
+        val metrics=inst.targetContext.resources.displayMetrics
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var home:HomeModel
+            fun selected(title:String) {
+                scenario.onActivity {
+                    assertEquals(title,home.homeTab)
+                    assertNull(home.overlay)
+                    assertNull(home.editor)
+                }
+            }
+            fun configure(order:String) {
+                scenario.onActivity { home.settings.change(home.settings.config.with("tabs",order)) }
+                SystemClock.sleep(450)
+            }
+            try {
+                scenario.onActivity { activity ->
+                    home=HomeModel(activity.application,web,store,lists,people)
+                    activity.setContent {ReaderTheme(home.settings) { ShareApp(home) }}
+                }
+                bounds("正文摘要")
+                val t=bounds("时间线",true)
+                val messages=bounds("消息",true)
+                val search=bounds("搜索",true)
+                assertTrue(t.centerX()<messages.centerX() && messages.centerX()<search.centerX())
+                assertEquals(t.centerY(),search.centerY())
+                assertTrue(calls.isEmpty())
+                tap("搜索",exact=true)
+                bounds("搜索用户和微博")
+                bounds("测试热词1")
+                selected("搜索")
+                scenario.onActivity { assertEquals(listOf("热搜"),calls) }
+                val header=bounds("搜索用户和微博")
+                dragHome(.16f) {
+                    assertTrue(bounds("搜索用户和微博").centerX()>header.centerX()+metrics.widthPixels*.07f)
+                    assertEquals(t,bounds("时间线",true))
+                }
+                selected("搜索")
+                tap("时间线",exact=true)
+                selected("时间线")
+                configure("时间线|发微博|收藏|热门微博|草稿箱")
+                dragHome(-.18f)
+                selected("时间线")
+                scenario.onActivity { assertEquals(listOf("热搜"),calls) }
+                dragHome(-.68f)
+                bounds("内容来自我收藏的微博")
+                selected("收藏")
+                tap("内容来自我收藏的微博")
+                bounds("微博正文")
+                tap("返回")
+                bounds("内容来自我收藏的微博")
+                selected("收藏")
+                dragHome(-.68f)
+                bounds("内容来自热门微博")
+                selected("热门微博")
+                dragHome(-.68f)
+                bounds("暂无草稿")
+                selected("草稿箱")
+                tap("收藏",exact=true)
+                bounds("内容来自我收藏的微博")
+                selected("收藏")
+                scenario.onActivity { assertEquals(listOf("热搜","我收藏的微博","热门微博"),calls) }
+                configure("时间线|特别关注|浏览历史|扫一扫|我的微博")
+                selected("时间线")
+                dragHome(-.68f)
+                bounds("仅显示关注流")
+                selected("特别关注")
+                dragHome(-.68f)
+                bounds("清空记录")
+                selected("浏览历史")
+                dragHome(-.68f)
+                bounds("开启相机",true)
+                selected("扫一扫")
+                scenario.onActivity { assertFalse("我的主页" in calls) }
+                dragHome(-.68f)
+                bounds("个人页介绍")
+                selected("我的微博")
+                tap("返回")
+                bounds("正文摘要")
+                selected("时间线")
+                scenario.onActivity { assertEquals(1,calls.count {it=="我的主页"}) }
+            } finally {
+                scenario.onActivity { home.keepTabs(emptyList()) }
+                store.discard(account)
+                store.saveAccounts(emptyList(),"")
+                SearchStore(inst.targetContext,store.namespace,account.uid).clear()
+                home.history.clear(account.uid)
+                inst.targetContext.getSharedPreferences(store.namespace+"-reader",android.content.Context.MODE_PRIVATE).edit().clear().apply()
+            }
+        }
+    }
+
     @Test fun offlineHomeRestoresGroupSlidesControlsAndPagesWithoutLosingPosition() {
         val store=LocalStore(inst.targetContext,"test-$profile")
         val group=Group.parse(org.json.JSONArray("""[{"gid":67,"name":"收藏的作者"}]""")).single()
@@ -1003,7 +1185,7 @@ class DetailDeviceTest {
                     assertEquals(nav,bounds("时间线"))
                 }
                 scenario.onActivity {
-                    assertFalse(model.messages!!.visible)
+                    assertEquals("时间线",model.homeTab)
                     assertTrue(network.toString(),network.isEmpty())
                 }
                 tap("消息")
@@ -1036,6 +1218,12 @@ class DetailDeviceTest {
                 SystemClock.sleep(520)
                 bounds(group.title)
                 swipe(.67f,0f)
+                bounds("搜索用户和微博")
+                scenario.onActivity {
+                    assertEquals("搜索",model.homeTab)
+                    assertNull(model.overlay)
+                }
+                swipe(.67f,0f)
                 bounds("收到的评论")
                 inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                 SystemClock.sleep(550)
@@ -1049,7 +1237,7 @@ class DetailDeviceTest {
         }
     }
 
-    @Test fun titleDoesNotWaitForDoubleTapTimeout() {
+    @Test fun titleBoundsTheWaitAndDoubleTapSkipsTheMenu() {
         val taps=java.util.concurrent.LinkedBlockingQueue<Boolean>()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
@@ -1059,19 +1247,37 @@ class DetailDeviceTest {
                         override val doubleTapTimeoutMillis=3000L
                     } }
                     CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides slow) {
-                        Box(Modifier.fillMaxSize().titleTaps { taps.offer(it) },contentAlignment=Alignment.Center) {
+                        Box(Modifier.fillMaxSize().titleTaps({ Int.MAX_VALUE },{taps.offer(false)},{taps.offer(true)}),contentAlignment=Alignment.Center) {
                             androidx.compose.material3.Text("分组标题")
                         }
                     }
                 }
             }
-            // Waiting for the system double-tap window would fail the first check.
+            // A long system timeout must not delay the menu for several seconds.
             tap("分组标题")
             assertEquals(false,taps.poll(400,java.util.concurrent.TimeUnit.MILLISECONDS))
             tap("分组标题")
             assertEquals(true,taps.poll(400,java.util.concurrent.TimeUnit.MILLISECONDS))
             assertTrue(taps.isEmpty())
+            val label=bounds("分组标题")
+            tapAt(label.exactCenterX(),label.exactCenterY(),2)
+            assertEquals(true,taps.poll())
+            assertTrue("双击不应先打开菜单",taps.isEmpty())
         }
+    }
+
+    private fun tapAt(x:Float,y:Float,count:Int) {
+        repeat(count) {
+            val t=SystemClock.uptimeMillis()
+            for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)) {
+                val event=MotionEvent.obtain(t,SystemClock.uptimeMillis(),action,x,y,0)
+                inst.sendPointerSync(event)
+                event.recycle()
+                SystemClock.sleep(50)
+            }
+        }
+        SystemClock.sleep(500)
+        if(android.os.Build.VERSION.SDK_INT>=33) automation.clearCache()
     }
 
     @Test fun groupMenusAndOrderingStayLocalUntilConfirmed() {
@@ -1315,11 +1521,11 @@ class DetailDeviceTest {
         store.save(profile,Timeline(saved,end=true),groups[1])
         store.anchor(account.uid,groups[1],Anchor("11",0))
         val serverPage=CompletableDeferred<Page>()
-        var calls=0
+        val requests=mutableListOf<Pair<Group,String?>>()
         val traffic=object : Weibo by api {
             override suspend fun groups(profile: String)=groups
             override suspend fun feed(account: Account,group: Group,before: String?): Page {
-                calls++
+                requests+=group to before
                 return when (group) {
                     groups[0] -> serverPage.await()
                     groups[1] -> error("有阅读位置时不得覆盖缓存")
@@ -1341,7 +1547,8 @@ class DetailDeviceTest {
                 }
                 bounds("正文摘要")
                 val menu=bounds("打开侧栏")
-                val search=bounds("搜索")
+                val search=bounds("搜索",exact=true)
+                assertEquals(bounds("时间线",exact=true).centerY(),search.centerY())
                 val compose=bounds("发微博")
                 val title=bounds("全部微博")
                 val density=inst.targetContext.resources.displayMetrics.density
@@ -1364,18 +1571,16 @@ class DetailDeviceTest {
                     }
                 }
                 scenario.onActivity { assertEquals(Group.ALL to "999",frames.last()) }
-                // A deliberate second tap within the double-tap window must refresh, not open the grid.
-                repeat(2) {
-                    val time=SystemClock.uptimeMillis()
-                    for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)) {
-                        val event=MotionEvent.obtain(time,SystemClock.uptimeMillis(),action,title.exactCenterX(),title.exactCenterY(),0)
-                        inst.sendPointerSync(event)
-                        event.recycle()
-                        SystemClock.sleep(50)
-                    }
-                }
-                SystemClock.sleep(600)
-                scenario.onActivity { assertEquals(2,calls) }
+                assertTrue("分组按钮不应占满顶栏",title.right<compose.left-64*density)
+                val blank=(title.right+compose.left)/2f
+                tapAt(blank,title.exactCenterY(),1)
+                assertNull(find(automation.rootInActiveWindow,"默认分组"))
+                scenario.onActivity { assertEquals(listOf(Group.ALL to null),requests) }
+                tapAt(blank,title.exactCenterY(),2)
+                assertNull(find(automation.rootInActiveWindow,"默认分组"))
+                scenario.onActivity { assertEquals(List(2){Group.ALL to null},requests) }
+                tapAt(title.exactCenterX(),title.exactCenterY(),2)
+                scenario.onActivity { assertEquals(List(3){Group.ALL to null},requests) }
                 assertNull(find(automation.rootInActiveWindow,"默认分组"))
                 tap("全部微博")
                 SystemClock.sleep(450)
@@ -1387,7 +1592,14 @@ class DetailDeviceTest {
                 assertFlatToolbar()
                 serverPage.complete(Page(listOf(post.copy(id="56",html="新分组已经到达")),null))
                 bounds("新分组已经到达")
-                assertEquals(title.centerY(),bounds(groups[0].title).centerY())
+                val custom=bounds(groups[0].title)
+                assertEquals(title.centerY(),custom.centerY())
+                tapAt((custom.right+compose.left)/2f,custom.exactCenterY(),2)
+                assertNull(find(automation.rootInActiveWindow,"默认分组"))
+                scenario.onActivity {
+                    assertEquals(groups[0],model.group)
+                    assertEquals(List(3){ Group.ALL to null }+List(2){ groups[0] to null },requests)
+                }
                 tap("分组列表")
                 SystemClock.sleep(350)
                 tap(groups[1].title)
@@ -1513,6 +1725,145 @@ class DetailDeviceTest {
         }
     }
 
+    @Test fun settingsCategoriesKeepRelatedOptionsAndRestoreTheirState() {
+        val store=LocalStore(inst.targetContext,"test-$profile")
+        store.saveAccounts(listOf(account),account.uid)
+        val name=store.namespace+"-reader"
+        val initial=Preferences(mode="系统",shape="方形")
+            .with(Option.BOLD,false).with(Option.INDENT,true)
+            .with(Option.AVATARS,false).with(Option.HIDE_HOT_SEARCH,true)
+            .with(Option.FAB_LEFT,true).with(Option.SHOW_MEDIA,false)
+            .with("feedQuality","原图").with("detailQuality","缩略图").with("commentQuality","原图")
+        val rules=listOf(Rule(Kind.USER,"测试甲"),Rule(Kind.WORD,"测试乙",false),Rule(Kind.SOURCE,"测试丙"))
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var home:HomeModel
+                scenario.onActivity { activity ->
+                    home=HomeModel(activity.application,api,store,api,api)
+                    home.settings.change(initial)
+                    home.settings.updateRules(rules)
+                    home.settingsPage=SettingsPage.MAIN
+                    activity.setContent { ReaderTheme(home.settings) { ShareApp(home) } }
+                }
+                fun back() {
+                    inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    SystemClock.sleep(510)
+                }
+                fun absent(vararg labels:String) {
+                    if(android.os.Build.VERSION.SDK_INT>=33) automation.clearCache()
+                    labels.forEach { assertNull(it,find(automation.rootInActiveWindow,it,true)) }
+                }
+                fun snapshot(name:String) {
+                    if(InstrumentationRegistry.getArguments().getString("renderSettings")!="true") return
+                    SystemClock.sleep(350)
+                    val shot=automation.takeScreenshot()
+                    val small=Bitmap.createScaledBitmap(shot,shot.width/2,shot.height/2,true)
+                    try {
+                        File(inst.targetContext.cacheDir,"settings-$name.png").outputStream().use {
+                            small.compress(Bitmap.CompressFormat.PNG,100,it)
+                        }
+                    } finally { small.recycle();shot.recycle() }
+                }
+                bounds("外观与布局")
+                bounds("缓存管理")
+                absent("基本设置","流量控制","阅读习惯","关于")
+                snapshot("index")
+                tap("主题风格")
+                bounds("跟随系统")
+                tap("夜间蓝")
+                scenario.onActivity { assertEquals(initial.copy(night="夜间蓝"),home.settings.config) }
+                tap("主题模式")
+                tap("定时",exact=true)
+                bounds("切换到夜间")
+                bounds("切换到日间")
+                snapshot("theme")
+                back()
+                tap("微博样式")
+                bounds("卡片式布局")
+                absent("头像形状","昵称加粗","正文缩进","更多样式","使用卡片风格的分割线")
+                bounds("昵称使用主题色")
+                tap("显示头像")
+                bounds("方形")
+                snapshot("style")
+                tap("昵称使用主题色")
+                scenario.onActivity { assertTrue(home.settings.config[Option.THEMED_NAMES]) }
+                back()
+                tap("首页与导航")
+                bounds("左侧")
+                absent("卡片式布局","正文缩进")
+                tap("悬浮按钮位置")
+                tap("右侧")
+                tap("底栏项目及排序")
+                bounds("恢复默认")
+                back()
+                back()
+                tap("图片与视频")
+                bounds("自动播放下一段视频")
+                tap("图片加载质量")
+                bounds("缩略图")
+                absent("时间线")
+                back()
+                tap("时间线显示图片和视频")
+                tap("显示评论图片")
+                tap("图片加载质量")
+                bounds("时间线")
+                bounds("原图")
+                absent("评论")
+                back()
+                back()
+                tap("消息提醒")
+                bounds("系统通知")
+                absent("后台检查周期","静音通知","免打扰时段")
+                tap("未读消息提醒")
+                absent("系统通知","提醒类型")
+                tap("未读消息提醒")
+                bounds("提醒类型")
+                back()
+                tap("内容过滤")
+                absent("热门搜索")
+                tap("启用内容过滤")
+                absent("屏蔽用户","过滤范围")
+                tap("启用内容过滤")
+                for((label,selected) in listOf("屏蔽用户","屏蔽关键词","屏蔽微博来源").zip(rules)) {
+                    tap(label)
+                    bounds(selected.value)
+                    absent(*rules.filterNot { it==selected }.map { it.value }.toTypedArray())
+                    back()
+                }
+                back()
+                tap("搜索与历史")
+                tap("显示热门搜索")
+                tap("清空浏览和访问记录")
+                tap("取消")
+                back()
+                tap("内容过滤")
+                bounds("热门搜索",true)
+                back()
+                tap("操作与发布")
+                bounds("长按点赞")
+                bounds("启用快转")
+                back()
+                tap("缓存管理")
+                bounds("清除图片缓存")
+                bounds("清除视频缓存")
+                tap("清除时间线缓存")
+                tap("取消")
+                back()
+                val saved=PreferenceStore(inst.targetContext,name)
+                saved.select(account.uid)
+                assertEquals(rules,saved.rules)
+                assertEquals(initial.copy(night="夜间蓝",mode="定时")
+                    .with(Option.AVATARS,true).with(Option.THEMED_NAMES,true).with(Option.FAB_LEFT,false)
+                    .with(Option.SHOW_MEDIA,true).with(Option.SHOW_COMMENT_PHOTO,false)
+                    .with(Option.UNREAD,true).with(Option.FILTER,true).with(Option.HIDE_HOT_SEARCH,false),saved.config)
+            }
+        } finally {
+            store.discard(account)
+            store.saveAccounts(emptyList(),"")
+            inst.targetContext.getSharedPreferences(name,android.content.Context.MODE_PRIVATE).edit().clear().apply()
+        }
+    }
+
     @Test fun profileAndReaderSettings() {
         val store=LocalStore(inst.targetContext,"test-$profile")
         store.saveAccounts(listOf(account),account.uid)
@@ -1540,7 +1891,7 @@ class DetailDeviceTest {
                 scenario.onActivity { assertEquals(SettingsPage.MAIN,model.settingsPage) }
                 tap("微博样式")
                 SystemClock.sleep(500)
-                tap("微博使用卡片风格")
+                tap("卡片式布局")
                 tap("返回")
                 SystemClock.sleep(400)
                 tap("主题风格")
@@ -1994,6 +2345,7 @@ class DetailDeviceTest {
                 tap("返回")
                 bounds("搜索用户和微博")
                 assertEquals("新上榜",saved.history().first())
+                tap("搜索用户和微博")
                 inst.sendStringSync("Android")
                 bounds("Android联想")
                 scenario.onActivity { assertEquals("Android",(model.current as SearchModel).input) }
@@ -3125,6 +3477,7 @@ class DetailDeviceTest {
                     home.settings.change(home.settings.config.with(Option.CARDS,false).with(Option.INDENT,true))
                 }
                 checkQuote(0f,true)
+                assertEquals("旧版缩进开关不再改变正文位置",11*dp,bounds("上层微博正文").left.toFloat(),2f)
                 tap("上层微博正文")
                 bounds("微博正文")
                 checkQuote(0f,false)
@@ -3244,16 +3597,34 @@ class DetailDeviceTest {
     }
 
     @Test fun swipeAndClosePreview() {
-        val image = File(inst.targetContext.cacheDir,"$profile.png")
+        val context=inst.targetContext
+        val disk=requireNotNull(context.imageLoader.diskCache)
+        val files=listOf("first","second").map { File(context.cacheDir,"$profile-$it.jpg") }
+        val captures=java.util.concurrent.LinkedBlockingQueue<android.content.Intent>()
+        val monitor=object:android.app.Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent:android.content.Intent):android.app.Instrumentation.ActivityResult? {
+                if(intent.action!=android.content.Intent.ACTION_CHOOSER) return null
+                captures.offer(intent)
+                return android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED,null)
+            }
+        }
+        inst.addMonitor(monitor)
         try {
-            val bitmap = Bitmap.createBitmap(48,64,Bitmap.Config.ARGB_8888)
-            bitmap.eraseColor(android.graphics.Color.CYAN)
-            image.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }
-            bitmap.recycle()
+            files.forEachIndexed { i,image ->
+                val bitmap=Bitmap.createBitmap(48,64,Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(if(i==0) android.graphics.Color.CYAN else android.graphics.Color.rgb(41,102,119))
+                image.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }
+                bitmap.recycle()
+                // A file-backed preview avoids the network. Populate its disk snapshot
+                // too, including a deliberately misleading .jpg suffix.
+                val editor=requireNotNull(disk.openEditor(image.absolutePath))
+                disk.fileSystem.write(editor.metadata) {}
+                disk.fileSystem.write(editor.data) { write(image.readBytes()) }
+                editor.commit()
+            }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                val files = listOf(image.absolutePath,image.absolutePath)
                 scenario.onActivity { activity ->
-                    activity.setContent { Gallery(Preview(files,0)) { activity.finish() } }
+                    activity.setContent { Gallery(Preview(files.map {it.absolutePath},0)) { activity.finish() } }
                 }
                 bounds("1/2")
                 val box = bounds("第 1 张图片")
@@ -3269,12 +3640,56 @@ class DetailDeviceTest {
                 bounds("2/2")
                 SystemClock.sleep(400)
                 tap("第 2 张图片",800)
-                bounds("保存原图")
-                tap("放大查看")
+                val share=bounds("分享图片",true)
+                val save=bounds("保存原图",true)
+                val reload=bounds("重新加载原图",true)
+                assertNull(find(automation.rootInActiveWindow,"放大查看"))
+                assertEquals(share.left,save.left)
+                assertEquals(save.left,reload.left)
+                assertEquals(48*context.resources.displayMetrics.density,(save.centerY()-share.centerY()).toFloat(),2f)
+                assertEquals((save.centerY()-share.centerY()).toFloat(),(reload.centerY()-save.centerY()).toFloat(),1f)
+                if(InstrumentationRegistry.getArguments().getString("renderGallery")=="true") {
+                    val shot=automation.takeScreenshot()
+                    val small=Bitmap.createScaledBitmap(shot,shot.width/2,shot.height/2,true)
+                    try {
+                        File(context.cacheDir,"gallery-menu.png").outputStream().use {
+                            small.compress(Bitmap.CompressFormat.PNG,100,it)
+                        }
+                    } finally { small.recycle();shot.recycle() }
+                }
+                tap("分享图片",exact=true)
+                val chooser=requireNotNull(captures.poll(5,java.util.concurrent.TimeUnit.SECONDS))
+                val action=requireNotNull(androidx.core.content.IntentCompat.getParcelableExtra(
+                    chooser,android.content.Intent.EXTRA_INTENT,android.content.Intent::class.java))
+                assertEquals(android.content.Intent.ACTION_SEND,action.action)
+                assertEquals("image/png",action.type)
+                assertEquals(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,action.flags and
+                    (android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+                val uri=requireNotNull(action.clipData?.getItemAt(0)?.uri)
+                assertEquals(uri,androidx.core.content.IntentCompat.getParcelableExtra(
+                    action,android.content.Intent.EXTRA_STREAM,android.net.Uri::class.java))
+                assertEquals("content",uri.scheme)
+                assertEquals(context.packageName+".postimages",uri.authority)
+                try {
+                    disk.remove(files[1].absolutePath)
+                    val sent=context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                    assertArrayEquals(files[1].readBytes(),sent)
+                } finally { context.contentResolver.delete(uri,null,null) }
+                bounds("2/2")
+                // Double tap still zooms. The long-press menu does not vary with the scale.
+                tapAt(box.exactCenterX(),box.exactCenterY(),2)
+                tap("第 2 张图片",800)
+                bounds("分享图片",true)
+                assertNull(find(automation.rootInActiveWindow,"恢复大小"))
+                inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                 bounds("2/2")
                 inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                 inst.waitForIdleSync()
+                assertTrue(captures.isEmpty())
             }
-        } finally { image.delete() }
+        } finally {
+            inst.removeMonitor(monitor)
+            files.forEach { disk.remove(it.absolutePath);it.delete() }
+        }
     }
 }

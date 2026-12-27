@@ -1,22 +1,18 @@
 package dev.sharerr
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.geometry.Rect
 
 private enum class MenuStep { ACTIONS, COPY, SELECT, DELETE, TRANSLATE }
@@ -34,27 +30,27 @@ internal fun commentQuote(row: Entry,root: Entry?): String {
     val uid=home.user?.uid
     val own= !uid.isNullOrBlank() && (uid==row.uid || uid==model.post.authorId || uid==root?.uid)
     when(step) {
-        MenuStep.ACTIONS -> CommentChoices(dismiss) {
-            Choice("回复") {
+        MenuStep.ACTIONS -> ActionListDialog(dismiss) {
+            ActionListItem("回复") {
                 dismiss()
                 model.compose(Draft(Section.CHILD,row),origin=origin)
             }
-            Choice("转发") {
+            ActionListItem("转发") {
                 dismiss()
                 model.compose(Draft(Section.REPOST,row),commentQuote(row,root),origin)
             }
-            Choice("复制") { step=MenuStep.COPY }
-            Choice("投诉") {
+            ActionListItem("复制") { step=MenuStep.COPY }
+            ActionListItem("投诉") {
                 dismiss()
                 home.reportComment(row.id)
             }
-            if(own) Choice("删除") { step=MenuStep.DELETE }
-            Choice("翻译") {step=MenuStep.TRANSLATE}
+            if(own) ActionListItem("删除") { step=MenuStep.DELETE }
+            ActionListItem("翻译") {step=MenuStep.TRANSLATE}
         }
-        MenuStep.COPY -> CommentChoices(dismiss) {
-            Choice("复制内容") { dismiss();copy(content) }
-            Choice("自由复制") { step=MenuStep.SELECT }
-            Choice("复制 @${row.name}") { dismiss();copy(row.name) }
+        MenuStep.COPY -> ActionListDialog(dismiss) {
+            ActionListItem("复制内容") { dismiss();copy(content) }
+            ActionListItem("自由复制") { step=MenuStep.SELECT }
+            ActionListItem("复制 @${row.name}") { dismiss();copy(row.name) }
         }
         MenuStep.SELECT -> PageMotion(remember {Any()},back=dismiss,source=origin) {
             Column(Modifier.fillMaxSize().background(Back)) {
@@ -74,20 +70,5 @@ internal fun commentQuote(row: Entry,root: Entry?): String {
                 TextButton(onClick={dismiss();model.deleteComment(row,root)}) { Text("确认删除") }
             } },
             dismissButton={ TextButton(onClick=dismiss) { Text("取消") } })
-    }
-}
-
-@Composable private fun CommentChoices(dismiss: ()->Unit,items: @Composable ColumnScope.()->Unit) {
-    Dialog(onDismissRequest=dismiss) {
-        Surface(Modifier.widthIn(max=360.dp).fillMaxWidth(),shape=RoundedCornerShape(4.dp),color=CardBg) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=8.dp),content=items)
-        }
-    }
-}
-
-@Composable private fun Choice(label: String,action: ()->Unit) {
-    Box(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(onClick=action)
-        .padding(horizontal=24.dp,vertical=10.dp),contentAlignment=Alignment.CenterStart) {
-        Text(label,color=Strong,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
     }
 }

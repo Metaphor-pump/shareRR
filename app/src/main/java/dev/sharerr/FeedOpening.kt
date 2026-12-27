@@ -120,7 +120,7 @@ internal object FeedImageCache:Interceptor {
     key(start) {
         val waiting=!start.presented
         val images=remember { FeedImages() }
-        val inbox=m.messages?.visible==true
+        val inbox=m.homeTab=="消息"
         var indicatorAt by remember { mutableLongStateOf(0L) }
         val covered=waiting && !inbox
         val ready=!waiting || !m.loading

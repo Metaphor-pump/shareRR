@@ -49,7 +49,6 @@ class MessageCenter(val account: Account, private val api: MessageApi, owner: Co
         if(!checkAfterReading()) return
         if(checking) followUp=true else poll()
     }
-    var visible by mutableStateOf(false)
 
     private fun update() {
         val offsets=Unread(seen,seenFollows)

@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.*
@@ -27,6 +28,8 @@ internal class LaunchSites {
     var cover:Rect?=null
     private val frames=WeakHashMap<Any,Offset>()
     fun down(point:Offset) { last=point; cover=null; time=SystemClock.uptimeMillis() }
+    // A drawer command has no point of expansion. The next pointer down restores tap origins.
+    fun fromDrawer() { last=Offset.Unspecified }
     fun contains(key:Any)=key in frames
     fun source(key:Any)=frames.getOrPut(key) {
         if(SystemClock.uptimeMillis()-time<1000) last else Offset.Unspecified
@@ -72,13 +75,17 @@ internal fun Modifier.revealPage(motion:DetailMotion,viewport:MotionSite,point:O
 
 @Composable internal fun PageMotion(
     page:Any,back:()->Unit,source:Rect?=null,intercept:Boolean=false,enabled:Boolean=true,
-    onIntercept:()->Unit={},overlay:@Composable (Float)->Unit={},content:@Composable (Float)->Unit
+    onIntercept:()->Unit={},overlay:@Composable (Float)->Unit={},fromRight:Boolean=false,
+    content:@Composable (Float)->Unit
 ) {
     val active=LocalForeground.current && enabled
     val sites=LocalLaunchSites.current
     val viewport=remember(page) { MotionSite() }
     val motion=remember(page) { DetailMotion(!active || sites.contains(page)) }
-    val origin=remember(page) { val anchor=sites.source(page);source?.center ?: anchor }
+    val origin=remember(page) {
+        val anchor=sites.source(page)
+        if(fromRight) Offset.Unspecified else source?.center ?: anchor
+    }
     val scope=rememberCoroutineScope()
     val threshold=with(LocalDensity.current) { 98.dp.toPx() }
     val pop by rememberUpdatedState(back)
@@ -168,7 +175,9 @@ internal fun Modifier.revealPage(motion:DetailMotion,viewport:MotionSite,point:O
     }
     CompositionLocalProvider(LocalExit provides exit) {
         Box(gestures.then(consume)) {
-            Box(Modifier.fillMaxSize().revealPage(motion,viewport,origin,source)) {
+            val transition=if(origin.isSpecified) Modifier.revealPage(motion,viewport,origin,source)
+                else Modifier.graphicsLayer { translationX=(1f-motion.expansion)*size.width }
+            Box(Modifier.fillMaxSize().then(transition)) {
                 content(if(source!=null) motion.expansion else 1f)
             }
             overlay(motion.expansion)
