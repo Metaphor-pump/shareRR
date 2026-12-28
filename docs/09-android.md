@@ -92,7 +92,7 @@ adb -s "$DEVICE" shell am start -n dev.sharerr/.MainActivity
 
 |文件|职责|
 |---|---|
-|[MainActivity.kt](../app/src/main/java/dev/sharerr/MainActivity.kt)|账号管理、网页登录界面、网页导航、登录过程中禁用截图|
+|[MainActivity.kt](../app/src/main/java/dev/sharerr/MainActivity.kt)|账号管理、网页登录界面、网页导航、登录页面允许截图|
 |[HomeModel.kt](../app/src/main/java/dev/sharerr/HomeModel.kt)|账号选择、登录确认、缓存优先加载、请求取消与版本检查|
 |[WeiboWeb.kt](../app/src/main/java/dev/sharerr/WeiboWeb.kt)|隔离的 WebView 配置、登录确认及网页同源 JSON 请求、超时与错误分流|
 |[Timeline.kt](../app/src/main/java/dev/sharerr/Timeline.kt)|账号、分组、响应与帖子模型，游标合并和去重|

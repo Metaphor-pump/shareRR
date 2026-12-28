@@ -2671,6 +2671,36 @@ class DetailDeviceTest {
         }
     }
 
+    @Test fun signInAllowsScreenshots() {
+        val store=LocalStore(inst.targetContext,"test-$profile")
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val model=HomeModel(activity.application,api,store,api,api)
+                activity.setContent { ReaderTheme(model.settings) { ShareApp(model) } }
+            }
+            tap("添加账号")
+            val button=bounds("完成",true)
+            SystemClock.sleep(500)
+            fun checkWindow() {
+                scenario.onActivity {
+                    assertEquals(0,it.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+            checkWindow()
+            // Check the toolbar only. Never persist a screenshot or enter credentials.
+            val shot=automation.takeScreenshot()
+            try {
+                val background=shot.getPixel(button.left,button.centerY())
+                assertTrue((button.top until button.bottom).any { y ->
+                    (button.left until button.right).any { x -> shot.getPixel(x,y)!=background }
+                })
+            } finally { shot.recycle() }
+            tap("返回",exact=true)
+            bounds("添加账号")
+            checkWindow()
+        }
+    }
+
     @Test fun nativeInboxAndChat() {
         val store=LocalStore(inst.targetContext,"test-$profile")
         store.saveAccounts(listOf(account),account.uid)

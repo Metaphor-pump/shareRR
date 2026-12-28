@@ -3,7 +3,6 @@ package dev.sharerr
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
-import android.view.WindowManager
 import android.webkit.*
 import androidx.activity.ComponentActivity
 import androidx.core.net.toUri
@@ -262,8 +261,6 @@ class MainActivity : ComponentActivity() {
     var problem by remember { mutableStateOf("") }
     var lastCheck by remember { mutableLongStateOf(0) }
     DisposableEffect(web) {
-        val window = (context as? ComponentActivity)?.window
-        if (page.signIn) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         class PageClient : WeiboClient() {
             override fun recover(view: WebView) {
                 if (model.page == page) model.leaveWeb()
@@ -308,7 +305,6 @@ class MainActivity : ComponentActivity() {
         }
         web.loadUrl(page.url)
         onDispose {
-            if (page.signIn) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             images[0]?.onReceiveValue(null)
             images[0]=null
             web.stopLoading()
