@@ -321,6 +321,49 @@ import kotlinx.coroutines.launch
         .combinedClickable(onLongClick=hold,onClick={ preview(Preview(listOf(full),0,listOf(small),site.single())) }),contentScale=ContentScale.Crop)
 }
 
+@Composable private fun SharedMessage(home:HomeModel,card:ChatShare,hold:()->Unit) {
+    val target=remember(card) { card.target } ?: return
+    val summary=remember(card) { plain(card.summary).ifBlank { card.url } }
+    Row(Modifier.fillMaxWidth().padding(vertical=3.dp).clip(RoundedCornerShape(10.dp)).background(CardBg)
+        .combinedClickable(onClick={home.followLink(target)},onLongClick=hold).padding(10.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        if(card.cover.isNotBlank()) {
+            AsyncImage(card.cover,null,Modifier.size(58.dp).clip(RoundedCornerShape(6.dp)),contentScale=ContentScale.Crop)
+            Spacer(Modifier.width(10.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(card.title,color=Aqua,fontSize=14.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+            Text(summary,color=Ink,fontSize=13.sp,lineHeight=18.sp,maxLines=4,overflow=TextOverflow.Ellipsis)
+            if(target is ReadingTarget.Web && !target.local && summary!=card.url)
+                Text(java.net.URI(target.href).host.orEmpty(),color=Muted,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable private fun ChatPhotos(photos:List<ChatPicture>,preview:(Preview)->Unit,hold:()->Unit) {
+    val sites=remember(photos) { photos.map { MotionSite() } }
+    val cols=if(photos.size<=2 || photos.size==4) 2 else 3
+    for(row in photos.indices.chunked(cols)) {
+        Row(Modifier.padding(vertical=2.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+            for(i in row) {
+                val picture=photos[i]
+                var failed by remember(picture) { mutableStateOf(false) }
+                val size=if(photos.size==1) Modifier.size(148.dp) else Modifier.weight(1f).aspectRatio(1f)
+                Box(size.track(sites[i]).clip(RoundedCornerShape(6.dp)).background(Tile)
+                    .combinedClickable(onLongClick=hold,onClick={
+                        preview(Preview(photos.map { it.original },i,photos.map { it.small },
+                            sites.mapIndexedNotNull { index,site -> site.frame()?.let { index to it } }.toMap(),batch=photos.size>1))
+                    }),contentAlignment=Alignment.Center) {
+                    if(failed) Text("查看原图",fontSize=12.sp,color=Aqua)
+                    else AsyncImage(picture.small,if(photos.size==1) "消息图片" else "消息图片 ${i+1}",
+                        Modifier.fillMaxSize(),contentScale=ContentScale.Crop,onError={failed=true})
+                }
+            }
+            if(photos.size>1) repeat(cols-row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
 @Composable internal fun ChatScreen(home: HomeModel,chat: ChatModel) {
     var gallery by remember { mutableStateOf<Preview?>(null) }
     var menu by remember { mutableStateOf(false) }
@@ -343,6 +386,11 @@ import kotlinx.coroutines.launch
             ActionListItem("引用回复",!chat.sending) {
                 actions=null
                 chat.reply=line
+                composer.requestFocus()
+            }
+            if(peer.group && line.name.isNotBlank() && line.uid!=chat.account.uid) ActionListItem("提及 @"+line.name,!chat.sending) {
+                actions=null
+                chat.mention(line.name)
                 composer.requestFocus()
             }
             if(line.readable.isNotBlank()) ActionListItem("复制") {
@@ -392,6 +440,7 @@ import kotlinx.coroutines.launch
                 DropdownMenu(menu,{menu=false}) {
                     if(boundary>0) DropdownMenuItem(text={Text("回到上次阅读位置")},onClick={menu=false;chat.locate(rows[boundary].id)})
                     if(peer.group) {
+                        DropdownMenuItem(text={Text("群资料")},onClick={menu=false;home.showChatGroup(ChatGroupLink(peer.id,chat.title))})
                         DropdownMenuItem(text={Text("群成员")},onClick={menu=false;home.chatTools(chat,true)})
                         DropdownMenuItem(text={Text("退出群聊")},onClick={menu=false;quit=true})
                     }
@@ -402,7 +451,10 @@ import kotlinx.coroutines.launch
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f),state=chat.list,reverseLayout=true,
+        val away by remember(chat) { derivedStateOf { chat.list.canScrollBackward } }
+        LaunchedEffect(chat,away) { if(!away) chat.atLatest() }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+        LazyColumn(Modifier.fillMaxSize(),state=chat.list,reverseLayout=true,
             contentPadding=PaddingValues(horizontal=13.dp,vertical=8.dp)) {
             itemsIndexed(rows,key={_,m->m.id}) { i,m ->
                 val mine=m.uid==chat.account.uid
@@ -420,13 +472,14 @@ import kotlinx.coroutines.launch
                     Column(Modifier.padding(horizontal=9.dp).fillMaxWidth(.72f),
                         horizontalAlignment=if(mine) Alignment.End else Alignment.Start) {
                         if(peer.group && !mine) Text(m.name,color=Muted,fontSize=11.sp,lineHeight=16.sp)
-                        if(m.photo.isNotBlank()) SmallPhoto(m.photo,m.full,{gallery=it},{actions=m})
-                        if(m.text.isNotBlank() || m.photo.isBlank()) Box(Modifier.clip(RoundedCornerShape(8.dp))
+                        if(m.photo.isNotBlank()) ChatPhotos(m.pictures,{gallery=it},{actions=m})
+                        for(card in m.shares) SharedMessage(home,card) { actions=m }
+                        if(m.body.isNotBlank() || m.photo.isBlank() && m.shares.isEmpty()) Box(Modifier.clip(RoundedCornerShape(8.dp))
                             .background(if(mine) Accent else CardBg)
                             .combinedClickable(onLongClick={actions=m},onClick={
                                 if(m.text.isBlank()) home.open(peer.web,"私信")
                             }).padding(horizontal=12.dp,vertical=9.dp)) {
-                            Rich(m.text.ifBlank { "在微博查看附件" }.replace("\n","<br>"),home,mine=mine)
+                            Rich(m.body.ifBlank { "在微博查看附件" }.replace("\n","<br>"),home,mine=mine)
                         }
                     }
                     if(mine) AuthorAvatar(home,m.uid,chat.account.name,chat.account.avatar,Modifier.size(38.dp))
@@ -445,6 +498,12 @@ import kotlinx.coroutines.launch
                         chat.more && chat.loaded -> TextButton(enabled=!chat.loading,onClick={chat.fetch(true)}) {Text("查看更早的消息")}
                     }
                 }
+            }
+        }
+        if(away && (chat.pendingMessages>0 || chat.list.firstVisibleItemIndex>2))
+            FilledTonalButton(onClick={chat.goToLatest++;chat.clearSelection(chat.selectedLine)},
+                modifier=Modifier.align(Alignment.BottomEnd).padding(10.dp)) {
+                Text(if(chat.pendingMessages>0) "${chat.pendingMessages} 条新消息 ↓" else "回到最新 ↓")
             }
         }
         chat.error?.let {
@@ -473,6 +532,9 @@ import kotlinx.coroutines.launch
             verticalAlignment=Alignment.CenterVertically) {
             IconButton(enabled=!chat.sending,onClick={picker.launch(androidx.activity.result.PickVisualMediaRequest(
                 androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))}) { Icon(Icons.Default.Image,if(peer.group) "选择群聊图片" else "选择私信图片",tint=Muted) }
+            if(peer.group) IconButton(enabled=!chat.sending,onClick={home.chatTools(chat,true)}) {
+                Icon(Icons.Default.AlternateEmail,"提及群成员",tint=Muted)
+            }
             BasicTextField(chat.text,{chat.text=it},Modifier.focusRequester(composer).weight(1f).background(Back,RoundedCornerShape(6.dp))
                 .padding(horizontal=12.dp,vertical=10.dp),maxLines=5,textStyle=TextStyle(color=Strong,fontSize=15.sp,lineHeight=22.sp),
                 cursorBrush=SolidColor(Aqua),enabled=!chat.sending,decorationBox={ content ->

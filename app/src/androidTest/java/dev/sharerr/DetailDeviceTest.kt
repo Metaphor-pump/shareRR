@@ -2574,7 +2574,9 @@ class DetailDeviceTest {
             override suspend fun unread(account:Account)=Unread()
             override suspend fun inbox(account:Account,kind:InboxKind,page:Int)=InboxPage(emptyList(),false)
             override suspend fun chat(account:Account,peer:ChatPeer,before:String,since:String)=
-                ChatPage("测试群",listOf(mine,ChatLine("1234","91","作者","","https://m.weibo.cn/detail/999",2)))
+                ChatPage("测试群",listOf(mine,ChatLine("1234","91","作者","","https://m.weibo.cn/detail/999",2),
+                    ChatLine("1233","91","作者","","看看这条",1,shares=listOf(
+                        ChatShare("@测试作者 的微博","群分享摘要","https://m.weibo.cn/detail/999","")))))
             override suspend fun send(account:Account,peer:ChatPeer,text:String)=error("禁止发送")
             override suspend fun recall(account:Account,peer:ChatPeer,line:ChatLine) {
                 assertTrue(peer.group)
@@ -2592,6 +2594,12 @@ class DetailDeviceTest {
                 }
                 bounds("正文摘要")
                 scenario.onActivity { model.chat(ChatPeer("89123","测试群",group=true)) }
+                bounds("模拟撤回")
+                SystemClock.sleep(500)
+                bounds("群分享摘要")
+                tap("@测试作者 的微博")
+                bounds("完整正文")
+                tap("返回",exact=true)
                 bounds("模拟撤回")
                 SystemClock.sleep(500)
                 tap("https://m.weibo.cn/detail/999")
@@ -2612,6 +2620,54 @@ class DetailDeviceTest {
                 store.discard(account)
                 store.saveAccounts(emptyList(),"")
             }
+        }
+    }
+
+    @Test fun groupPhotosAndMentionStayInTheConversation() {
+        val store=LocalStore(inst.targetContext,"test-$profile")
+        store.saveAccounts(listOf(account),account.uid)
+        val files=List(2) { File.createTempFile("chat-picture",".png",inst.targetContext.cacheDir) }
+        try {
+            files.forEachIndexed { index,file ->
+                val bitmap=Bitmap.createBitmap(80,100,Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(if(index==0) android.graphics.Color.RED else android.graphics.Color.GREEN)
+                file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }
+                bitmap.recycle()
+            }
+            val mock=object:MessageApi {
+                override suspend fun unread(account:Account)=Unread()
+                override suspend fun inbox(account:Account,kind:InboxKind,page:Int)=InboxPage(emptyList(),false)
+                override suspend fun members(account:Account,peer:ChatPeer)=listOf(ChatParticipant("171","名册成员"))
+                override suspend fun chat(account:Account,peer:ChatPeer,before:String,since:String)=
+                    ChatPage("图片群",listOf(ChatLine("1234","91","作者","","图片配文",2,files[0].path,files[0].path,
+                        listOf(ChatPicture(files[1].path,files[1].path)))))
+                override suspend fun send(account:Account,peer:ChatPeer,text:String)=error("禁止发送")
+                override fun close() {}
+            }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val model=HomeModel(activity.application,api,store,api,api,mock)
+                    model.chat(ChatPeer("89123","图片群",group=true))
+                    activity.setContent { ReaderTheme(model.settings) { ShareApp(model) } }
+                }
+                bounds("图片配文")
+                tap("消息图片 2")
+                bounds("2/2")
+                SystemClock.sleep(500)
+                val shot=automation.takeScreenshot()
+                assertEquals(android.graphics.Color.GREEN,shot.getPixel(shot.width/2,shot.height/2))
+                shot.recycle()
+                inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                SystemClock.sleep(500)
+                tap("提及群成员")
+                tap("提及名册成员")
+                bounds("@名册成员")
+                bounds("图片配文")
+            }
+        } finally {
+            files.forEach { it.delete() }
+            store.discard(account)
+            store.saveAccounts(emptyList(),"")
         }
     }
 
@@ -3726,6 +3782,92 @@ class DetailDeviceTest {
                 store.saveAccounts(emptyList(),"")
             }
         }
+    }
+
+    @Test fun longPhotoStartsAtTopAndScrolls() {
+        val file=File.createTempFile("long-photo",".png",inst.targetContext.cacheDir)
+        try {
+            val bitmap=Bitmap.createBitmap(300,2400,Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(android.graphics.Color.BLUE)
+            val canvas=android.graphics.Canvas(bitmap)
+            val paint=android.graphics.Paint()
+            paint.color=android.graphics.Color.RED
+            canvas.drawRect(0f,0f,300f,200f,paint)
+            paint.color=android.graphics.Color.GREEN
+            canvas.drawRect(120f,0f,180f,2400f,paint)
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }
+            bitmap.recycle()
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent { Gallery(Preview(List(2){file.absolutePath},0)) { activity.finish() } }
+                }
+                bounds("1/2")
+                val box=bounds("第 1 张图片")
+                fun color(x:Float,y:Float,expected:Int) {
+                    val shot=automation.takeScreenshot()
+                    val actual=shot.getPixel(box.left+(box.width()*x).toInt(),box.top+(box.height()*y).toInt())
+                    shot.recycle()
+                    assertEquals("pixel at $x,$y",expected,actual)
+                }
+                SystemClock.sleep(500)
+                color(.04f,.12f,android.graphics.Color.RED)
+                color(.96f,.12f,android.graphics.Color.RED)
+                color(.34f,.5f,android.graphics.Color.BLUE)
+                // Spread two fingertips about the center. The green stripe doubles in width.
+                val t=SystemClock.uptimeMillis()
+                val props=Array(2){ index -> MotionEvent.PointerProperties().apply {
+                    id=index
+                    toolType=MotionEvent.TOOL_TYPE_FINGER
+                } }
+                for(i in 0..14) {
+                    val action=when(i) {
+                        0 -> MotionEvent.ACTION_DOWN
+                        1 -> MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+                        13 -> MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+                        14 -> MotionEvent.ACTION_UP
+                        else -> MotionEvent.ACTION_MOVE
+                    }
+                    val radius=box.width()*(.1f+.01f*(i-1).coerceIn(0,11))
+                    val coords=Array(2){ index -> MotionEvent.PointerCoords().apply {
+                        x=box.exactCenterX()+if(index==0) -radius else radius
+                        y=box.exactCenterY()
+                        pressure=1f
+                        size=1f
+                    } }
+                    val event=MotionEvent.obtain(t,SystemClock.uptimeMillis(),action,if(i==0 || i==14) 1 else 2,
+                        props,coords,0,0,1f,1f,0,0,android.view.InputDevice.SOURCE_TOUCHSCREEN,0)
+                    inst.sendPointerSync(event)
+                    event.recycle()
+                    SystemClock.sleep(16)
+                }
+                SystemClock.sleep(200)
+                color(.34f,.5f,android.graphics.Color.GREEN)
+                tapAt(box.exactCenterX(),box.exactCenterY(),2)
+                color(.34f,.5f,android.graphics.Color.BLUE)
+                fun swipe(horizontal:Boolean) {
+                    // Synchronous injection itself can take 40+ ms on the emulator.
+                    // Model a consistent 60 Hz swipe for the velocity tracker.
+                    val start=SystemClock.uptimeMillis()
+                    for(i in 0..16) {
+                        val action=when(i) {0 -> MotionEvent.ACTION_DOWN;16 -> MotionEvent.ACTION_UP;else -> MotionEvent.ACTION_MOVE}
+                        val fraction=.85f-.7f*i/16f
+                        val event=MotionEvent.obtain(start,start+16L*i,action,
+                            if(horizontal) box.left+box.width()*fraction else box.exactCenterX(),
+                            if(horizontal) box.exactCenterY() else box.exactCenterY()+box.width()*(.25f-.5f*i/16f),0)
+                        inst.sendPointerSync(event)
+                        event.recycle()
+                        SystemClock.sleep(16)
+                    }
+                }
+                // The finger travels half a screen width. Only inertia can move the
+                // bottom of the red band (2/3 screen width) above this sample.
+                swipe(false)
+                SystemClock.sleep(450)
+                color(.04f,.1f*box.width()/box.height(),android.graphics.Color.BLUE)
+                swipe(true)
+                bounds("2/2")
+            }
+        } finally { file.delete() }
     }
 
     @Test fun swipeAndClosePreview() {

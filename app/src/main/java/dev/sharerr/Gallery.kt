@@ -60,22 +60,28 @@ data class Preview(val photos: List<String>, val index: Int, val thumbnails: Lis
 }
 
 // Draw the same fitted image through a moving crop. No new bitmap is decoded for each frame.
-private fun Modifier.photoFlight(from: Rect?, progress: Float, aspect: Float, round: Boolean): Modifier {
-    if(progress>=1f) return this
-    if(from==null) return graphicsLayer { translationY=(1f-progress)*size.height }
-    return drawWithContent {
-        val ratio=if(aspect>0) aspect else from.width/from.height
-        val w=minOf(size.width,size.height*ratio)
-        val h=w/ratio
-        val target=Rect(center.x-w/2,center.y-h/2,center.x+w/2,center.y+h/2)
+private fun Modifier.photoFlight(from:Rect?,progress:Float,state:PhotoGestureState,round:Boolean)=drawWithContent {
+    val view=state.view
+    val w=view.fittedWidth
+    val h=view.fittedHeight
+    val zoom=view.baseScale*state.zoom
+    if(progress>=1f || from==null) {
+        withTransform({
+            translate(state.offset.x,state.offset.y+(1f-progress)*size.height)
+            scale(zoom,zoom,center)
+        }) { this@drawWithContent.drawContent() }
+    } else {
+        val target=if(view.long) Rect(0f,0f,size.width,minOf(size.height,h*view.baseScale))
+            else Rect(center.x-w/2,center.y-h/2,center.x+w/2,center.y+h/2)
         val box=lerp(from,target,progress)
-        val zoom=maxOf(box.width/w,box.height/h)
+        val scale=maxOf(box.width/w,box.height/h)*(1f+(state.zoom-1f)*progress)
         val radius=if(round) (1-progress)*from.width/2 else (1-progress)*3.dp.toPx()
         val mask=Path().apply { addRoundRect(RoundRect(box,CornerRadius(radius))) }
         clipPath(mask) {
             withTransform({
-                translate(box.center.x-center.x,box.center.y-center.y)
-                scale(zoom,zoom,center)
+                val shift=box.center-center+(state.offset-(target.center-center))*progress
+                translate(shift.x,shift.y)
+                scale(scale,scale,center)
             }) { this@drawWithContent.drawContent() }
         }
     }
@@ -125,7 +131,6 @@ private fun Modifier.photoFlight(from: Rect?, progress: Float, aspect: Float, ro
         var vertical by remember { mutableFloatStateOf(0f) }
         var reset by remember { mutableStateOf<Job?>(null) }
         var height by remember { mutableIntStateOf(1) }
-        var zoomed by remember { mutableStateOf(false) }
         val displacement=vertical*progress
         val fraction=(kotlin.math.abs(displacement)/height).coerceIn(0f,1f)
         Box(Modifier.fillMaxSize().onSizeChanged { height=it.height.coerceAtLeast(1) }
@@ -134,9 +139,7 @@ private fun Modifier.photoFlight(from: Rect?, progress: Float, aspect: Float, ro
                 translationY=displacement
                 scaleX=1f-fraction.coerceAtMost(.6f)*.48f
                 scaleY=scaleX
-            },userScrollEnabled=!zoomed && progress>=1f && !flight.leaving) { i ->
-                var scale by remember { mutableFloatStateOf(1f) }
-                var pan by remember { mutableStateOf(Offset.Zero) }
+            },userScrollEnabled=progress>=1f && !flight.leaving) { i ->
                 var fallback by remember { mutableStateOf(!prefs[Option.ORIGINAL] && value.thumbnails.getOrNull(i) != value.photos[i]) }
                 var originalFailed by remember { mutableStateOf(false) }
                 var failed by remember { mutableStateOf(false) }
@@ -152,32 +155,20 @@ private fun Modifier.photoFlight(from: Rect?, progress: Float, aspect: Float, ro
                 var reload by remember { mutableIntStateOf(0) }
                 val thumbnail = value.thumbnails.getOrNull(i) ?: value.photos[i]
                 val url = if (fallback) thumbnail else value.photos[i]
-                LaunchedEffect(pager.currentPage,scale) {
-                    if (pager.currentPage == i) zoomed = scale > 1.01f
-                    else { scale = 1f; pan = Offset.Zero }
-                }
                 BoxWithConstraints(Modifier.fillMaxSize().clipToBounds(),contentAlignment=Alignment.Center) {
                     val w = constraints.maxWidth.toFloat()
                     val h = constraints.maxHeight.toFloat()
-                    fun clamp(v: Offset): Offset {
-                        val width = if (aspect > 0f) minOf(w,h*aspect) else w
-                        val height = if (aspect > 0f) minOf(h,w/aspect) else h
-                        val dx = (width * scale - w).coerceAtLeast(0f)/2
-                        val dy = (height * scale - h).coerceAtLeast(0f)/2
-                        return Offset(v.x.coerceIn(-dx,dx),v.y.coerceIn(-dy,dy))
+                    val state=remember(w,h,aspect) { PhotoGestureState(PhotoViewport(w,h,aspect)) }
+                    val canDismiss by remember(state) { derivedStateOf { !state.view.long && state.zoom==1f } }
+                    DisposableEffect(state) { onDispose { state.stop() } }
+                    LaunchedEffect(pager.settledPage,state) {
+                        if(pager.settledPage!=i) state.reset()
                     }
-                    fun fitWidth(): Float = if (aspect>0f) (w/h/aspect).coerceIn(1f,24f) else 1f
                     fun retry() {
                         failed=false
                         fallback=false
                         loading=true
                         reload++
-                    }
-                    val transform = rememberTransformableState { center, zoom, delta, _ ->
-                        val old = scale
-                        scale = (old * zoom).coerceIn(1f,maxOf(6f,fitWidth()))
-                        val pivot = if (center.x.isFinite() && center.y.isFinite()) center - Offset(w/2,h/2) else Offset.Zero
-                        pan = clamp(pivot + (pan - pivot)*(scale/old) + delta)
                     }
                     val request = remember(url,reload) {
                         ImageRequest.Builder(context).data(url).diskCacheKey(url)
@@ -185,7 +176,7 @@ private fun Modifier.photoFlight(from: Rect?, progress: Float, aspect: Float, ro
                             .memoryCacheKey("preview:$url").build()
                     }
                     val source=value.target(i,w,h)
-                    val motion=Modifier.photoFlight(source,progress,aspect,value.round)
+                    val motion=Modifier.photoFlight(source,progress,state,value.round)
                     if (loading && painted!=null)
                         androidx.compose.foundation.Image(painted,null,Modifier.fillMaxSize().then(motion),contentScale=ContentScale.Fit)
                     else if (loading && (thumbnail!=url || source!=null))
@@ -196,14 +187,13 @@ private fun Modifier.photoFlight(from: Rect?, progress: Float, aspect: Float, ro
                             })
                     key(reload) {
                     AsyncImage(request,"第 ${i+1} 张图片",Modifier.fillMaxSize()
-                        .pointerInput(i) {
+                        .photoGestures(state,pageScope)
+                        .pointerInput(i,state) {
                             detectTapGestures(onTap={if(prefs[Option.TAP_CLOSE]) dismiss()},onLongPress={actions=true},onDoubleTap={ point ->
-                                scale = if (scale > 1.01f) 1f else if (fitWidth()>1.1f) fitWidth() else 2.6f
-                                pan = clamp((Offset(w/2,h/2)-point)*scale)
+                                state.doubleTap(pageScope,point)
                             })
                         }
-                        .transformable(state=transform,canPan={scale > 1.01f})
-                        .then(if (scale <= 1.01f && prefs[Option.DRAG_CLOSE]) Modifier.draggable(
+                        .then(if (canDismiss && prefs[Option.DRAG_CLOSE]) Modifier.draggable(
                             orientation=Orientation.Vertical,state=rememberDraggableState {
                                 reset?.cancel()
                                 if(!flight.leaving) vertical+=it
@@ -214,16 +204,11 @@ private fun Modifier.photoFlight(from: Rect?, progress: Float, aspect: Float, ro
                                     animate(vertical,0f,animationSpec=tween(180,easing=LinearOutSlowInEasing)) { offset,_ -> vertical=offset }
                                 }
                             }) else Modifier)
-                        .then(motion)
-                        .graphicsLayer {
-                            scaleX=1f+(scale-1f)*progress;scaleY=scaleX
-                            translationX=pan.x*progress;translationY=pan.y*progress
-                        },
+                        .then(motion),
                         contentScale=ContentScale.Fit,onSuccess={
                             loading=false
                             val image = it.result.image
                             if (image.height > 0) aspect = image.width.toFloat()/image.height
-                            pan = clamp(pan)
                         },onError={
                             if (!fallback && thumbnail != url) { originalFailed=true;fallback=true }
                             else {failed=true;loading=false}

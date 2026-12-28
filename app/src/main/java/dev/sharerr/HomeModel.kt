@@ -225,6 +225,11 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
         if(user!=null && current!=link) details.add(link)
     }
     fun chat(peer: ChatPeer,origin:androidx.compose.ui.geometry.Rect?=null) {
+        val prior=details.getOrNull(details.lastIndex-1) as? ChatModel
+        if(peer.group && (current as? ChatGroupLink)?.id==peer.id && prior?.peer?.key==peer.key) {
+            closePost()
+            return
+        }
         messages?.let { details.add(it.conversation(peer).also { chat -> chat.origin=origin }) }
     }
     internal fun chatTools(chat:ChatModel,directory:Boolean=false) {

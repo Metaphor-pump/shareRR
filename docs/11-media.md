@@ -8,6 +8,7 @@
 |---|---|
 |缩略图|Gg$O00000oO.O000000o `1[3610dc]` 调 GridGalleryView 的 setMaxGridCount、setGridCount、setExtraImageCount。GridGalleryView.onMeasure 在 `1[56fb98]`。StatusImageView.setUrlIntoView `1[570f94]` 处理 URL 后调 ShareImageView.setUrlIntoView `1[570c30]`。|
 |预览|GalleryActivity `1[5589a8]`、`1[558b2c]` 传入媒体集合和下标。Yl `1[47f4f8]` 打包 img_paths、img_index 和 img_status，`1[47f8b0]` 读取，`1[47f698]` 调 ViewPager.setCurrentItem。黑底、居中、页码靠底。|
+|长图手势|gm$O000000o.onReady `1[65a7a0]` 对高度超过宽度两倍的图片按视口宽度缩放，中心设为原图横向中点、纵坐标零。SubsamplingScaleImageView 的触摸处理见 `1[4e88ac]`，惯性滑动见 `1[4e57a8]`。|
 |清晰度|_b `1[486cfc]`、`1[4874fc]`、`1[4876dc]` 分别读取 download_image_quality、long_pic_original、save_image_original。加载、长图预览、保存各有开关。|
 |缓存|ShareGlideModule `1[578fd4]` 注册 InputStream 加载器，`1[5790b4]` 从 PA 获取磁盘工厂并检查低内存设备。PA.<init> `1[453c9c]` 对 dB 传入 image 和 83886080，dB `1[64bc04]` 从 getCacheDir 建子目录并创建 ZA。PA `1[453f20]` 查询 DiskLruCache 文件，`1[453eb4]` 查大小。80 MiB 指此处的图片磁盘缓存。|
 |播放|MediaPlayerActivity.onCreate `1[538bb0]` 绑定 ShareMediaPlayerView、RatioFrameLayout、播放开关、速度、触控和全屏回调。oOooO.<init> `1[77f9dc]` 创建 IjkMediaPlayer，配置缓冲和准备回调。oOooOOOo `1[78144c]` 调 IMediaPlayer.setDataSource(Context,Uri,Map)。|
@@ -20,6 +21,7 @@
 
 原版中「分享图片」排在保存之前。`Tl.onClick`（`1[469a40]`）的动作 3 经 `rm.O00OooO`（`2[391f98]`）和 `rm.O0000o0`（`2[3918bc]`）取得当前图片。`Cz`（`1[353b08]`）复制文件，`Ec`（`1[357598]`）列出分享目标，`Hc`（`1[367f40]`）用 `EXTRA_STREAM` 交付文件。
 
+- [图片手势](../app/src/main/java/dev/sharerr/PhotoGestures.kt) 在图片高度超过宽度两倍时从顶部适宽显示，列表的「长图」标识仍以三倍为界。适宽时纵滑阅读、横滑翻页。双击长图放大到适宽的 1.5 倍，再次双击回到适宽。双指缩放跟随指间中心，松手后惯性滚动可点按停止。仍使用 Coil 解码整图。
 - [预览页](../app/src/main/java/dev/sharerr/Gallery.kt) 和评论共用[操作列表](../app/src/main/java/dev/sharerr/ActionList.kt)。[长按菜单示例](images/gallery-menu.png)使用模拟器合成图片。列表上下各留 8 dp，整行可点。双击和双指缩放保留，缩放前后的菜单相同。
 - 「分享图片」使用当前显示的清晰度。只加载了缩略图时，可先选「查看原图」或「重试原图」，加载成功后再长按分享。分享目标由 Android 系统面板列出。
 - [文件导出](../app/src/main/java/dev/sharerr/PostImageExport.kt)按当前页的 URL 打开 Coil 磁盘缓存。若缓存已淘汰，尝试从同一图片地址重新加载。通过文件内容识别类型，直接复制文件到应用缓存，保留 GIF 动画。系统通过 FileProvider 给接收方临时只读权限。后续分享时清理超过 24 小时的临时文件。

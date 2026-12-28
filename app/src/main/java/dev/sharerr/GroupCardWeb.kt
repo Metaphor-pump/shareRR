@@ -127,3 +127,32 @@ internal suspend fun recallWebIm(context:Context,account:Account,request:Submiss
     }
     confirmRecall(response)
 }
+
+// Ask for the corresponding page only when the mobile site omitted rich content.
+// Enrichment may supply attachments, never additional messages or pagination cursors.
+internal suspend fun loadGroupContent(context:Context,account:Account,peer:ChatPeer,before:String,page:ChatPage):ChatPage {
+    if(!peer.group || page.newestFirst.none {
+        it.shares.isEmpty() && (it.text.contains("http",true) || it.text.contains("暂不支持") ||
+            it.photo.isBlank() && (it.text.isBlank() || it.text.trim() in listOf("[图片]","[链接]","[微博]")))
+    }) return page
+    val path="groupchat/query_messages.json?source=209678993&convert_emoji=1&query_sender=1&count=20&id="+
+        peer.id+"&max_mid="+before.ifEmpty { "0" }
+    return try {
+        withTimeoutOrNull(2500) {
+            val extra=groupDocument(context,account,path) ?: return@withTimeoutOrNull null
+            withContext(Dispatchers.Default) { page.enriched(extra,peer) }
+        } ?: page
+    } catch(c:CancellationException) { throw c }
+    catch(_:Exception) { page }
+}
+
+internal suspend fun loadChatMembers(context:Context,account:Account,peer:ChatPeer):List<ChatParticipant> {
+    require(peer.group)
+    val data=groupDocument(context,account,"query_group.json?source=209678993&is_pc=1&query_member=1"+
+        "&sort_by_jp=1&query_member_count=5000&id="+peer.id) ?: invalidResponse()
+    if(data.optJSONArray("member_infos")==null) invalidResponse()
+    return withContext(Dispatchers.Default) {
+        val card=groupCard(data,peer.id) ?: invalidResponse()
+        card.people.map { ChatParticipant(it.uid,it.name,it.face) }
+    }
+}

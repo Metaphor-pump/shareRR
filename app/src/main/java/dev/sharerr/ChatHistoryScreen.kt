@@ -55,7 +55,8 @@ import coil3.compose.AsyncImage
             }
         }
         val count=if(directory) page.people.size else page.matches.size
-        Text(if(directory) "匹配 $count 人 · 来自微博返回的用户资料和发言记录"
+        if(directory && page.loadingMembers) LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text(if(directory) "匹配 $count 人 · "+(if(page.memberError) "名册加载失败，仅显示聊天记录中的成员" else "来自群资料和聊天记录")
              else "匹配 $count 条 · 已查 ${chat.rows.size} 条消息",Modifier.padding(horizontal=16.dp,vertical=8.dp),
             fontSize=12.sp,color=Muted)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=page.list) {
@@ -70,7 +71,7 @@ import coil3.compose.AsyncImage
                     }
                     TextButton(onClick={page.messagesFrom(who)}) {Text("发言")}
                     IconButton(enabled=who.name.isNotBlank() && !chat.sending,onClick={
-                        chat.text=chat.text.trimEnd().let {if(it.isBlank()) "" else it+" "}+"@"+who.name+" "
+                        chat.mention(who.name)
                         leave()
                     }) {Icon(Icons.Default.AlternateEmail,"提及"+who.name)}
                 }

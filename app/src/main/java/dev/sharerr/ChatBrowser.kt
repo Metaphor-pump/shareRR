@@ -29,9 +29,26 @@ internal class ChatBrowser(val chat:ChatModel, directory:Boolean, owner:Coroutin
     var problem by mutableStateOf<String?>(null)
         private set
 
+    private var roster by mutableStateOf(emptyList<ChatParticipant>())
+    var loadingMembers by mutableStateOf(false)
+        private set
+    var memberError by mutableStateOf(false)
+        private set
+
+    init {
+        if(directory && chat.peer.group) scope.launch {
+            loadingMembers=true
+            try { roster=chat.members() }
+            catch(c:CancellationException) { throw c }
+            catch(_:Exception) { memberError=true }
+            finally { loadingMembers=false }
+        }
+    }
+
+    private val known by derivedStateOf { (roster+chat.participants).distinctBy { it.uid } }
     val people by derivedStateOf {
         val key=term.trim()
-        chat.participants.filter { key.isEmpty() || it.name.contains(key,true) || it.uid.contains(key) }
+        known.filter { key.isEmpty() || it.name.contains(key,true) || it.uid.contains(key) }
     }
     val matches by derivedStateOf {
         val key=term.trim()
@@ -40,7 +57,7 @@ internal class ChatBrowser(val chat:ChatModel, directory:Boolean, owner:Coroutin
             (sender==null || row.uid==sender) && when(filter) {
                 ChatFilter.ALL -> true
                 ChatFilter.PICTURES -> row.photo.isNotBlank()
-                ChatFilter.LINKS -> row.text.contains("https://",true) || row.text.contains("http://",true)
+                ChatFilter.LINKS -> row.shares.isNotEmpty() || row.text.contains("https://",true) || row.text.contains("http://",true)
                 ChatFilter.MINE -> row.uid==chat.account.uid
             } && (key.isEmpty() || row.readable.contains(key,true) || row.name.contains(key,true))
         }

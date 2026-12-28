@@ -153,7 +153,7 @@ class MessageCenter(val account: Account, private val api: MessageApi, owner: Co
             val current=list.rows.firstOrNull { it.key==peer.key }
             if(peer.group) openedGroups.add(peer.key)
             if(current==null && peer.group) {
-                val actor=Entry(peer.id,"",peer.name,peer.face,newest?.text.orEmpty(),newest?.time ?: 0L,"",0,false,false)
+                val actor=Entry(peer.id,"",peer.name,peer.face,newest?.preview.orEmpty(),newest?.time ?: 0L,"",0,false,false)
                 list.rows=listOf(InboxItem(peer.key,actor,peer=peer))+list.rows
             }
             if (current!=null) {
@@ -162,7 +162,7 @@ class MessageCenter(val account: Account, private val api: MessageApi, owner: Co
                     update()
                 }
                 val actor=if(newest==null) current.actor else current.actor.copy(
-                    text=newest.text.ifBlank { "[图片]" },created=newest.time)
+                    text=newest.preview,created=newest.time)
                 list.rows=list.rows.map { if(it.key==peer.key) it.copy(actor=actor,unread=0) else it }
             }
             if(first || (current?.unread ?: 0)>0) readBack()
@@ -194,6 +194,10 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
     var more by mutableStateOf(true)
     var error by mutableStateOf<String?>(null)
     var text by mutableStateOf("")
+    internal fun mention(name:String) {
+        if(peer.group && !sending && name.isNotBlank())
+            text=text.trimEnd().let { if(it.isEmpty()) "" else "$it " }+"@$name "
+    }
     var photo by mutableStateOf<android.net.Uri?>(null)
     var sending by mutableStateOf(false)
     var sendError by mutableStateOf<String?>(null)
@@ -203,7 +207,7 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
     internal var recallNotice by mutableStateOf<String?>(null)
     private val recalled=mutableSetOf<String>()
     internal fun canRecall(line:ChatLine)=line.uid==account.uid && line.id !in recalled && line.id!="0"
-    private fun ChatLine.withdrawn()=copy(text="你撤回了一条消息",photo="",full="")
+    private fun ChatLine.withdrawn()=copy(text="你撤回了一条消息",photo="",full="",extraPictures=emptyList(),shares=emptyList())
     internal fun recall(line:ChatLine) {
         if(recalling!=null || !canRecall(line) || line !in rows) return
         recalling=line.id
@@ -225,6 +229,10 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
     var goToLatest by mutableIntStateOf(0)
     var participants by mutableStateOf(emptyList<ChatParticipant>())
         private set
+    internal suspend fun members()=api.members(account,peer)
+    internal var pendingMessages by mutableIntStateOf(0)
+        private set
+    internal fun atLatest() { pendingMessages=0 }
     var readBoundary by mutableStateOf("")
         private set
     var selectedLine by mutableStateOf("")
@@ -265,8 +273,10 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
             else -> incoming+rows
         }.distinctBy { it.id }
         if(older || !loaded) more=merged.size>rows.size
-        if(!older && merged.size>rows.size && (!list.canScrollBackward || merged.first().uid==account.uid))
-            goToLatest++
+        if(!older && merged.size>rows.size) {
+            if(!list.canScrollBackward || merged.first().uid==account.uid) goToLatest++
+            else pendingMessages+=merged.size-rows.size
+        }
         rows=merged
         if(!older) received(rows.firstOrNull())
         loaded=true

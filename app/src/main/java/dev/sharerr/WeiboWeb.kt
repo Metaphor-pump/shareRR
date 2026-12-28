@@ -256,6 +256,11 @@ class WeiboWeb(private val context: Context) : Weibo, DetailApi, ProfileApi, Mes
         val json=readForAccount(account,kind.path(page))
         return withContext(Dispatchers.Default) { InboxPage.parse(json,kind,page) }
     }
+    override suspend fun members(account:Account,peer:ChatPeer):List<ChatParticipant> {
+        if(check(account.profile)!=account.uid) expired()
+        return loadChatMembers(context,account,peer)
+    }
+
     override suspend fun groupsForChat(account:Account):List<InboxItem> {
         if(check(account.profile)!=account.uid) expired()
         return loadJoinedGroups(context,account)
@@ -269,7 +274,8 @@ class WeiboWeb(private val context: Context) : Weibo, DetailApi, ProfileApi, Mes
 
     override suspend fun chat(account: Account, peer: ChatPeer, before: String, since: String): ChatPage {
         val json=readForAccount(account,peer.path(before,since))
-        return withContext(Dispatchers.Default) { ChatPage.parse(json,peer) }
+        val page=withContext(Dispatchers.Default) { ChatPage.parse(json,peer) }
+        return loadGroupContent(context,account,peer,before,page)
     }
     override suspend fun send(account: Account, peer: ChatPeer, text: String) {
         submit(account,peer.send(text))

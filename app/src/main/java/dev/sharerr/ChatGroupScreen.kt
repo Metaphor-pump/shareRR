@@ -20,7 +20,7 @@ import kotlinx.coroutines.*
     val account=home.user ?: return
     val context=LocalContext.current
     val center=home.messages ?: return
-    val known=center.chats.rows.firstOrNull { it.peer?.group==true && it.peer.id==link.id }?.peer
+    val known=(center.chats.rows+center.rooms.rows).firstOrNull { it.peer?.group==true && it.peer.id==link.id }?.peer
     var card by remember { mutableStateOf<GroupCard?>(null) }
     var loading by remember { mutableStateOf(true) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -123,6 +123,12 @@ import kotlinx.coroutines.*
                     }
                 }
                 HorizontalDivider(color=Tile)
+                if(info.bulletin.isNotBlank()) {
+                    SectionTitle("群公告")
+                    Box(Modifier.padding(horizontal=22.dp,vertical=8.dp)) {
+                        Rich(info.bulletin.replace("\n","<br>"),home)
+                    }
+                }
                 SectionTitle("群简介")
                 Text(info.summary.ifBlank { "暂无群简介" },Modifier.padding(horizontal=22.dp,vertical=8.dp),
                     color=if(info.summary.isBlank()) Muted else Ink)

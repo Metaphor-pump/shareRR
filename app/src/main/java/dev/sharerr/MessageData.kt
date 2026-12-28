@@ -150,8 +150,17 @@ data class InboxPage(val rows: List<InboxItem>, val more: Boolean) {
 }
 
 data class ChatLine(val id: String, val uid: String, val name: String, val face: String,
-                    val text: String, val time: Long, val photo: String="", val full: String="") {
-    internal val readable by lazy { if('<' in text || '&' in text) plain(text) else text.trim() }
+                    val text: String, val time: Long, val photo: String="", val full: String="",
+                    val extraPictures:List<ChatPicture> = emptyList(),val shares:List<ChatShare> = emptyList()) {
+    internal val pictures get()=if(photo.isBlank()) extraPictures else listOf(ChatPicture(photo,full.ifBlank {photo}))+extraPictures
+    internal val body get()=text.takeUnless {
+        photo.isNotEmpty() && it.trim()=="[图片]" || shares.any { card -> card.url==it.trim() || card.shortUrl.isNotEmpty() && card.shortUrl==it.trim() }
+    }.orEmpty()
+    internal val readable by lazy {
+        (listOf(body)+shares.flatMap { listOf(it.title,it.summary,it.url) }).filter(String::isNotBlank)
+            .joinToString("\n") { if('<' in it || '&' in it && "://" !in it) plain(it) else it.trim() }
+    }
+    internal val preview get()=shares.firstOrNull()?.title ?: text.ifBlank { if(photo.isNotBlank()) "[图片]" else "[附件]" }
 }
 data class ChatParticipant(val uid:String,val name:String,val face:String="")
 
@@ -181,16 +190,15 @@ data class ChatPage(val title: String, val newestFirst: List<ChatLine>,
                 if (!id.matches(digits)) return@mapNotNull null
                 val from=msg.optJSONObject("from_user") ?: msg.optJSONObject("sender")
                 val uid=msg.value("sender_idstr").ifBlank {msg.value("sender_id")}.ifBlank {
-                    from?.value("idstr").orEmpty().ifBlank {from?.value("id").orEmpty()}
+                    msg.value("from_uid").ifBlank { from?.value("idstr").orEmpty().ifBlank {from?.value("id").orEmpty()} }
                 }
                 val user=(if(peer.group && uid !in profiles) null else users?.optJSONObject(uid)) ?: from
-                val media=msg.optJSONObject("attachment")
-                fun image(key: String)=safeImage(media?.optJSONObject(key)?.value("url").orEmpty())
-                val full=image("original_image")
-                val small=image("thumbnail").ifEmpty { image("preview_image") }.ifEmpty { full }
+                val text=msg.value("text").ifBlank { msg.value("content") }
+                val pictures=chatPictures(msg,text)
+                val first=pictures.firstOrNull()
                 ChatLine(id,uid,msg.value("sender_screen_name").ifBlank { user?.value("screen_name").orEmpty() },
-                    user?.face().orEmpty(),msg.value("text").ifBlank { msg.value("content") },
-                    msg.messageTime(),small,full.ifBlank { small })
+                    user?.face().orEmpty(),text,msg.messageTime(),first?.small.orEmpty(),
+                    first?.original.orEmpty(),pictures.drop(1),chatShares(msg))
             }
             if (array.length()>0 && rows.isEmpty()) invalidResponse()
             val mid=data.value("last_read_mid").takeIf {it.matches(digits) && it!="0"}.orEmpty()
@@ -213,6 +221,7 @@ internal fun groupReceipt(json:JSONObject,peer:ChatPeer,uid:String):ChatLine? {
 }
 
 interface MessageApi {
+    suspend fun members(account:Account,peer:ChatPeer):List<ChatParticipant> = emptyList()
     suspend fun groupsForChat(account:Account):List<InboxItem> = invalidResponse()
     suspend fun recall(account:Account,peer:ChatPeer,line:ChatLine):Unit = invalidResponse()
     suspend fun unread(account: Account): Unread
