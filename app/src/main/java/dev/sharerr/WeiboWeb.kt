@@ -256,6 +256,11 @@ class WeiboWeb(private val context: Context) : Weibo, DetailApi, ProfileApi, Mes
         val json=readForAccount(account,kind.path(page))
         return withContext(Dispatchers.Default) { InboxPage.parse(json,kind,page) }
     }
+    override suspend fun groupNotifications(account:Account,before:String):List<GroupNotification> {
+        if(check(account.profile)!=account.uid) expired()
+        return loadGroupNotifications(context,account,before)
+    }
+
     override suspend fun members(account:Account,peer:ChatPeer):List<ChatParticipant> {
         if(check(account.profile)!=account.uid) expired()
         return loadChatMembers(context,account,peer)

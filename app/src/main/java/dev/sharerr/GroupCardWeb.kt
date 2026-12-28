@@ -146,6 +146,14 @@ internal suspend fun loadGroupContent(context:Context,account:Account,peer:ChatP
     catch(_:Exception) { page }
 }
 
+internal suspend fun loadGroupNotifications(context:Context,account:Account,before:String):List<GroupNotification> {
+    require(before.isEmpty() || before.matches(digits))
+    val path="groupchat/query_sys_messages.json?source=209678993&query_sender=1&query_group_info=1"+
+        if(before.isEmpty()) "" else "&max_mid=$before"
+    val data=groupDocument(context,account,path) ?: invalidResponse()
+    return withContext(Dispatchers.Default) { parseGroupNotifications(data) }
+}
+
 internal suspend fun loadChatMembers(context:Context,account:Account,peer:ChatPeer):List<ChatParticipant> {
     require(peer.group)
     val data=groupDocument(context,account,"query_group.json?source=209678993&is_pc=1&query_member=1"+

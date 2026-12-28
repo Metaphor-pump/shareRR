@@ -147,6 +147,7 @@ class MainActivity : ComponentActivity() {
                                             is LibraryModel -> LibraryScreen(model,dest)
                                             is SearchModel -> SearchScreen(model,dest)
                                             is NoticeDestination -> NoticeScreen(model,dest)
+                                            is GroupNotifications -> GroupNotificationScreen(model,dest)
                                             is ReceiptPage -> ReceiptScreen(model,dest.center)
                                             is ChatGroupLink -> ChatGroupScreen(model,dest)
                                             is ChatModel -> ChatScreen(model,dest)

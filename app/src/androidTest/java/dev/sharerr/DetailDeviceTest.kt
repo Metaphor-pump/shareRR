@@ -2678,6 +2678,11 @@ class DetailDeviceTest {
         var sent=0
         var photoCalls=0
         val mock=object: MessageApi {
+            override suspend fun groupNotifications(account:Account,before:String)=parseGroupNotifications(
+                JSONObject(if(before.isEmpty()) """{"result":true,"messages":[{"id":"84","gid":"27","type":499,
+                    "msg":{"title":"通知测试群","content1":"已加入测试群"}}]}"""
+                    else """{"result":true,"messages":[{"id":"83","gid":"27","type":421,"from_uid":91,
+                    "from_user":{"screen_name":"小明"},"msg":"喜欢摄影","status":2}]}"""))
             override suspend fun groupsForChat(account:Account)=joinedGroups(
                 JSONObject("""{"join_groups":[{"id":"5120000000000001","name":"独立模拟群"}]}"""))
             override suspend fun sendPhoto(account:Account,peer:ChatPeer,photo:android.net.Uri,caption:String) {
@@ -2722,6 +2727,13 @@ class DetailDeviceTest {
                 scenario.onActivity { assertEquals(listOf(InboxKind.CHATS),requests) }
                 tap("消息选项")
                 tap("群聊列表")
+                bounds("独立模拟群")
+                tap("群通知")
+                bounds("已加入测试群")
+                tap("查看更早的群通知")
+                bounds("入群理由：喜欢摄影")
+                bounds("已同意")
+                tap("返回",exact=true)
                 bounds("独立模拟群")
                 tap("全部会话")
                 tap("消息选项")

@@ -28,6 +28,7 @@ class MessageCenter(val account: Account, private val api: MessageApi, owner: Co
                     private val changed: (Unread)->Unit) {
     private val jobs=owner.child()
     val lists=InboxKind.entries.associateWith { InboxList(it) }
+    internal fun groupNotifications()=GroupNotifications(account,api,jobs)
     internal val rooms=InboxList(InboxKind.CHATS)
     internal fun fetchRooms() {
         if(rooms.loading) return

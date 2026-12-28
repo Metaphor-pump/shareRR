@@ -144,6 +144,9 @@ import kotlinx.coroutines.launch
                     if(center.countError && prefs[Option.UNREAD]) Text("未读数更新失败，点此重试",
                         Modifier.fillMaxWidth().clickable { center.poll() }.padding(16.dp),color=Muted,fontSize=13.sp)
                 }
+                if(!searching && (groups || mode=="消息")) item("group-notifications") {
+                    Category("群通知",Icons.Default.People,0,home::groupNotifications)
+                }
                 val source=when {
                     !groups -> list.rows
                     !list.loaded && list.error!=null -> center.chats.rows.filter { it.peer?.group==true }

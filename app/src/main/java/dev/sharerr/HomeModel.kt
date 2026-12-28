@@ -212,6 +212,9 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
         val api=if(live) WeiboWeb(getApplication<Application>()) else web as? SearchApi ?: return
         details.add(SearchModel(a,api,searchStore(a.uid),viewModelScope,{settings.config},keyword,kind,fromTopic))
     }
+    internal fun groupNotifications() {
+        messages?.let { details.add(it.groupNotifications()) }
+    }
     internal fun receipts() {
         messages?.let {details.add(ReceiptPage(it))}
     }

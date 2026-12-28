@@ -221,6 +221,7 @@ internal fun groupReceipt(json:JSONObject,peer:ChatPeer,uid:String):ChatLine? {
 }
 
 interface MessageApi {
+    suspend fun groupNotifications(account:Account,before:String):List<GroupNotification> = invalidResponse()
     suspend fun members(account:Account,peer:ChatPeer):List<ChatParticipant> = emptyList()
     suspend fun groupsForChat(account:Account):List<InboxItem> = invalidResponse()
     suspend fun recall(account:Account,peer:ChatPeer,line:ChatLine):Unit = invalidResponse()
