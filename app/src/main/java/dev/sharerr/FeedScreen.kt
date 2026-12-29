@@ -68,8 +68,6 @@ private val feedRefreshThreshold=56.dp
         val index=posts.indexOfFirst { it.id==saved.id }
         if (index<0) LazyListState() else LazyListState(index,saved.offset.coerceAtLeast(0))
     }
-    var returnTo by remember(group.name) { mutableStateOf<Anchor?>(null) }
-    var bookmark by remember(group.name,a.profile) { mutableStateOf<Pair<Anchor,Timeline>?>(null) }
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val checking=lifecycle==Lifecycle.State.RESUMED && active && images==null && m.firstFeed.presented && photo==null && prefs[Option.FEED_UPDATES]
     WhileReading(group,checking,60_000,immediate=false) { m.checkFeed() }
@@ -109,25 +107,14 @@ private val feedRefreshThreshold=56.dp
     }
     fun refresh() {
         if (m.loading) return
-        scope.launch { list.scrollToItem(0) }
-        bookmark=null
-        returnTo=null
         refreshing = true
-        m.refresh()
+        // Override stable-key anchoring on the first layout with the refreshed rows.
+        m.refresh { list.requestScrollToItem(0) }
     }
     fun tab() {
         if (menu != Menu.NONE) { menu=Menu.NONE; return }
-        scope.launch {
-            val last = returnTo
-            if (list.canScrollBackward) {
-                returnTo = anchor()
-                list.animateScrollToItem(0)
-            } else if (last != null) {
-                val i = posts.indexOfFirst { it.id == last.id }
-                if (i >= 0) list.animateScrollToItem(i,last.offset)
-                returnTo = null
-            } else refresh()
-        }
+        if (list.canScrollBackward) scope.launch { list.animateScrollToItem(0) }
+        else refresh()
     }
     fun pick(g: Group) {
         menu = Menu.NONE
@@ -254,36 +241,12 @@ private val feedRefreshThreshold=56.dp
                                         }
                                     }
                                 }
-                                if(checking && !m.loading && menu==Menu.NONE) {
-                                    val saved=bookmark
-                                    val chip=Modifier.align(Alignment.TopCenter).padding(top=8.dp)
-                                    if(saved!=null) {
-                                        val (last,old)=saved
-                                        Surface(modifier=chip,shape=CircleShape,color=Accent,shadowElevation=3.dp) {
-                                            Row(verticalAlignment=Alignment.CenterVertically) {
-                                                TextButton(onClick={
-                                                    val range=if(posts.any { it.id==last.id }) m.timeline else old
-                                                    val index=range.posts.filter {group.accepts(it) && !visibility.hide(it)}.indexOfFirst {it.id==last.id}
-                                                    if(index>=0) {
-                                                        if(range!==m.timeline) m.acceptFeed(range)
-                                                        list.requestScrollToItem(index,last.offset)
-                                                    }
-                                                    bookmark=null
-                                                }) { Text("回到上次阅读",Modifier.padding(start=8.dp),color=Color.White) }
-                                                IconButton(onClick={bookmark=null}) {
-                                                    Icon(Icons.Default.Close,"关闭阅读位置提示",tint=Color.White)
-                                                }
-                                            }
-                                        }
-                                    } else if(count>0 && pendingPage!=null) {
-                                        Button(modifier=chip,onClick={
-                                            if(m.newPage!==pendingPage || m.loading) return@Button
-                                            val position=anchor()
-                                            if(position.id.isNotBlank()) bookmark=position to m.timeline
-                                            m.acceptFeed(m.timeline.merge(pendingPage,false))
-                                            list.requestScrollToItem(0)
-                                        }) { Text("有 ${count} 条新微博") }
-                                    }
+                                if(checking && !m.loading && menu==Menu.NONE && count>0 && pendingPage!=null) {
+                                    Button(modifier=Modifier.align(Alignment.TopCenter).padding(top=8.dp),onClick={
+                                        if(m.newPage!==pendingPage || m.loading) return@Button
+                                        m.acceptFeed(m.timeline.merge(pendingPage,false))
+                                        list.requestScrollToItem(0)
+                                    }) { Text("有 ${count} 条新微博") }
                                 }
                             }
                         }

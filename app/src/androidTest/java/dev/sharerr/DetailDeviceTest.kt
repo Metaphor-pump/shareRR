@@ -777,11 +777,15 @@ class DetailDeviceTest {
     @Test fun shortDragDoesNotRefreshBut135DpRefreshesOnceAndCapturesCard() {
         val store=LocalStore(inst.targetContext,"test-$profile")
         store.saveAccounts(listOf(account),account.uid)
+        // Overlap with the previous page so LazyColumn can still find the old top key.
+        val old=(1..12).map { post.copy(id=(999-it).toString(),html="旧内容第${it}条") }
         var calls=0
         val traffic=object: Weibo by api {
             override suspend fun feed(account: Account,group: Group,before: String?): Page {
                 calls++
-                return Page(listOf(post),null)
+                if(calls==1) return Page(old,null)
+                delay(250)
+                return Page(listOf(post)+old.take(2),null)
             }
         }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -791,7 +795,7 @@ class DetailDeviceTest {
                     model=HomeModel(activity.application,traffic,store,api,api)
                     activity.setContent { ReaderTheme(model.settings) { ShareApp(model) } }
                 }
-                bounds("正文摘要")
+                val top=bounds("旧内容第1条").top
                 fun pull(dp: Int) {
                     val screen=inst.targetContext.resources.displayMetrics
                     val t=SystemClock.uptimeMillis()
@@ -812,6 +816,7 @@ class DetailDeviceTest {
                 pull(135)
                 scenario.onActivity { assertEquals(2,calls) }
                 val body=bounds("正文摘要")
+                assertEquals(top.toFloat(),body.top.toFloat(),2f)
                 tap("正文摘要")
                 bounds("完整正文")
                 scenario.onActivity {
@@ -2542,12 +2547,13 @@ class DetailDeviceTest {
                     activity.setContent { ReaderTheme(model.settings) { ShareApp(model) } }
                 }
                 bounds("有 1 条新微博")
-                val top=bounds("旧微博4").top
+                bounds("旧微博4")
                 tap("有 1 条新微博")
                 bounds("新增内容")
-                tap("回到上次阅读")
-                SystemClock.sleep(400)
-                assertEquals(top.toFloat(),bounds("旧微博4").top.toFloat(),3f)
+                bounds("旧微博0")
+                if(android.os.Build.VERSION.SDK_INT>=33) automation.clearCache()
+                assertNull(find(automation.rootInActiveWindow,"回到上次阅读"))
+                assertNull(find(automation.rootInActiveWindow,"有 1 条新微博"))
                 var saved=listOf<String>()
                 scenario.onActivity { activity ->
                     val urls=listOf("one","two","three")

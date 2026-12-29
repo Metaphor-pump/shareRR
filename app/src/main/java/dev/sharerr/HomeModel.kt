@@ -755,17 +755,18 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
 
     fun retryFeed() = failedGroup?.let(::choose) ?: refresh()
 
-    fun refresh(older: Boolean = false) {
+    fun refresh(older: Boolean = false, onRefreshed: (() -> Unit)? = null) {
         val a = user ?: return
         if (loading || page != null || (older && (timeline.end || timeline.next == null))) return
         val version = generation
         failedGroup=null
         loading = true
         if(!older) clearProbe()
-        feedJob = viewModelScope.launch { load(a,version,older,false) }
+        feedJob = viewModelScope.launch { load(a,version,older,false,onRefreshed=onRefreshed) }
     }
 
-    private suspend fun load(a: Account, version: Int, older: Boolean, checkOnly: Boolean, opening:Group?=null) {
+    private suspend fun load(a: Account, version: Int, older: Boolean, checkOnly: Boolean, opening:Group?=null,
+                             onRefreshed: (() -> Unit)? = null) {
         issue = null
         val switching=switchingTo!=null
         var selected=opening ?: group
@@ -800,6 +801,7 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
             if(version!=generation) return
             val merged=(if(opening==null) timeline else emptyTimeline).merge(response,older)
             if(opening!=null) showGroup(a,selected,merged) else feed=feed.copy(snapshot=merged)
+            if(!older) onRefreshed?.invoke()
             if(live && !older && selected==Group.ALL)
                 MessageAlerts.special(getApplication(),a,settings.config,response.posts,flags.special)
             withContext(Dispatchers.IO) { store.save(a.profile,merged,selected) }
