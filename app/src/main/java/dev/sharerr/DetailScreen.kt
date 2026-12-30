@@ -284,7 +284,7 @@ private val DetailTabs = listOf(Section.REPOST,Section.COMMENT,Section.LIKE)
                         }
                     } else {
                         item("root") {
-                            floor.parent?.let { root ->
+                            floor.parent?.let(model::resolved)?.let { root ->
                                 Interaction(root,model,home,Section.CHILD,false,root=true,
                                     onClick={commentOrigin=it;comment=root},more={commentOrigin=it;options=root},
                                     viewPost={leave(toBody=true)},preview={preview=it})
@@ -304,7 +304,8 @@ private val DetailTabs = listOf(Section.REPOST,Section.COMMENT,Section.LIKE)
                             }
                         }
                     }
-                    val render: @Composable (Entry) -> Unit = { row ->
+                    val render: @Composable (Entry) -> Unit = { entry ->
+                        val row=model.resolved(entry)
                         val card=row.repost?.let { remember(row.id) { CardSite(post.id,"repost-"+row.id) } }
                         Interaction(row,model,home,thread.section,thread.highlight == row.id,
                             modifier=if(card!=null) Modifier.cardSource(card) else Modifier,
@@ -440,6 +441,28 @@ private val stamp = DateTimeFormatter.ofPattern("MM月dd日 HH:mm").withZone(Zon
 }
 
 
+@Composable private fun CommentBody(row:Entry,model:DetailModel,home:HomeModel,modifier:Modifier,
+                                    prefix:String="",parentId:String=row.id) {
+    val more=row.expansion
+    val preview=prefix.isNotEmpty()
+    Rich(more?.preview ?: row.text,home,modifier,prefix=prefix,prefixUid=if(preview) row.uid else "",
+        maxLines=if(preview && more!=null) 3 else Int.MAX_VALUE)
+    if(more==null) return
+    val loading=row.id in model.expanding
+    val failed=row.id in model.expansionFailed
+    Row(verticalAlignment=Alignment.CenterVertically) {
+        Text(when { loading -> "加载中…"; failed -> "重试全文"; else -> "全文" },
+            Modifier.clickable(enabled=!loading) { model.expandComment(row) }.padding(top=6.dp,bottom=6.dp,end=16.dp),
+            color=TealText,fontSize=14.sp)
+        if(failed) Text("在网页查看",Modifier.clickable {
+            val target=readingTarget(more.href,"")
+            if(target is ReadingTarget.Web && target.local && target.href.isNotEmpty())
+                home.followLink(target)
+            else home.open("detail/${model.post.id}?cid=$parentId","评论详情")
+        }.padding(vertical=6.dp),color=TealText,fontSize=14.sp)
+    }
+}
+
 @Composable private fun Interaction(
     row: Entry, model: DetailModel, home: HomeModel, section: Section, highlighted: Boolean,
     modifier: Modifier=Modifier, root: Boolean=false, onClick: (androidx.compose.ui.geometry.Rect?)->Unit, more: (androidx.compose.ui.geometry.Rect?)->Unit, viewPost: ()->Unit={}, preview: (Preview)->Unit
@@ -475,7 +498,7 @@ private val stamp = DateTimeFormatter.ofPattern("MM月dd日 HH:mm").withZone(Zon
                     }
                 }
             }
-            if (row.text.isNotEmpty()) Rich(row.text,home,modifier=Modifier.padding(top=4.dp))
+            if (row.text.isNotEmpty() || row.expansion!=null) CommentBody(row,model,home,Modifier.padding(top=4.dp))
             val site=remember { MotionSite() }
             if (row.photo.isNotBlank() && LocalPrefs.current[Option.SHOW_COMMENT_PHOTO]) AsyncImage(if(originalQuality("commentQuality",false)) row.fullPhoto.ifEmpty { row.photo } else row.photo,"评论配图",Modifier.padding(top=5.dp).size(112.dp)
                 .background(Tile).track(site).clickable { preview(Preview(listOf(row.fullPhoto),0,listOf(row.photo),site.single())) },
@@ -487,8 +510,11 @@ private val stamp = DateTimeFormatter.ofPattern("MM月dd日 HH:mm").withZone(Zon
                     .clickable { model.showReplies(row,source=rowBounds.frame()) }.padding(horizontal=8.dp,vertical=6.dp)) {
                     row.replies.filterNot(LocalVisibility.current::hide).take(2).forEach { child ->
                         val author=if(child.uid.isNotBlank() && child.uid==model.post.authorId) " 博主" else ""
-                        Rich(child.text,home,Modifier.fillMaxWidth().clickable {model.showReplies(row,child,rowBounds.frame())},
-                            prefix=child.name+author+" : ",prefixUid=child.uid,maxLines=3)
+                        val reply=model.resolved(child)
+                        val modifier=Modifier.fillMaxWidth().clickable {model.showReplies(row,reply,rowBounds.frame())}
+                        val prefix=child.name+author+" : "
+                        if(child.expansion==null) Rich(child.text,home,modifier,prefix=prefix,prefixUid=child.uid,maxLines=3)
+                        else CommentBody(reply,model,home,modifier,prefix,row.id)
                     }
                     if (row.replyCount>minOf(2,row.replies.size))
                         Text("共${row.replyCount}条回复  ›",fontSize=13.sp,color=TealText)

@@ -116,6 +116,40 @@ class DetailModel(
     val draft get()=editor?.draft
     val text get()=editor?.text.orEmpty()
 
+    private val expandedComments=mutableStateMapOf<String,String>()
+    internal val expanding=mutableStateMapOf<String,Boolean>()
+    internal val expansionFailed=mutableStateMapOf<String,Boolean>()
+
+    internal fun resolved(row:Entry):Entry {
+        if(row.expansion==null) return row
+        val full=expandedComments[row.id] ?: return row
+        return row.copy(text=full,expansion=null)
+    }
+
+    internal fun expandComment(row:Entry) {
+        val expansion=row.expansion ?: return
+        if(row.id in expanding || row.id in expandedComments) return
+        expansionFailed.remove(row.id)
+        if(expansion.full.isNotBlank()) {
+            expandedComments[row.id]=expansion.full
+            return
+        }
+        expanding[row.id]=true
+        jobs.launch {
+            try {
+                val root=api.thread(account,ThreadQuery(row.id,Section.CHILD)).root
+                ensureActive()
+                if(root==null || root.id!=row.id || row.uid.isNotBlank() && root.uid.isNotBlank() && row.uid!=root.uid)
+                    invalidResponse()
+                val full=root.expansion?.full ?: root.text
+                if(full.isBlank() || full==row.text) invalidResponse()
+                expandedComments[row.id]=full
+            } catch(c:CancellationException) { throw c }
+            catch(_:Exception) { expansionFailed[row.id]=true }
+            finally { expanding.remove(row.id) }
+        }
+    }
+
     private var tracked=false
     private var topicJob:Job?=null
     private fun updateTopic() {

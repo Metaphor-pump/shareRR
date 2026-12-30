@@ -12,6 +12,18 @@ class DetailTest {
     private val top = """{"id":123,"text":"根评论","user":$user,"total_number":5,"comments":[$child],
         "pic":{"url":"//wx2.sinaimg.cn/s.jpg","large":{"url":"https://wx2.sinaimg.cn/l.jpg"}}}"""
 
+    @Test fun commentExpansionRequiresTruncationAndPrefersBundledText() {
+        fun row(fields:String)=JSONObject("""{"id":"123",$fields}""").entry(Section.COMMENT)!!
+        val linked=row(""""text":"开头…<a href='/detail/987?cid=123'>全文</a>","text_raw":"开头及余下内容"""")
+        assertEquals("开头…",linked.expansion?.preview)
+        assertEquals("/detail/987?cid=123",linked.expansion?.href)
+        assertEquals("开头及余下内容",linked.expansion?.full)
+        assertNull(row(""""text":"请仔细阅读全文"""").expansion)
+        assertEquals("开头&lt;测试&gt;<br>第二行",row(""""text":"开头…全文","text_raw":"开头<测试>\n第二行"""").expansion?.full)
+        assertEquals("",row(""""text":"开头...全文"""").expansion?.full)
+        assertEquals("完整评论",row(""""isLongText":true,"text":"完整","longTextContent":"完整评论"""").expansion?.full)
+    }
+
     @Test fun bodyLongTextAndGallery() {
         val post = JSONObject("""{"id":987,"text":"摘要","isLongText":true,"user":$user,
             "pics":[{"url":"//wx2.sinaimg.cn/s.jpg","large":{"url":"https://wx2.sinaimg.cn/l.jpg"}}],

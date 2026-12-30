@@ -3534,6 +3534,49 @@ class DetailDeviceTest {
         }
     }
 
+    @Test fun expandLongCommentAndReplyInPlace() {
+        val store=LocalStore(inst.targetContext,"test-$profile")
+        store.saveAccounts(listOf(account),account.uid)
+        var requests=0
+        val reader=object:DetailApi by api {
+            override suspend fun thread(account:Account,query:ThreadQuery):ThreadPage {
+                if(query.section==Section.COMMENT) return ThreadPage.parse(JSONObject("""{"ok":1,"data":{"data":[
+                    {"id":"123","user":$author,"text":"长评开头…<a href='/detail/999?cid=123'>全文</a>",
+                    "text_raw":"长评开头和后半段","comments":[{"id":"456","user":$author,"text":"回复开头…全文"}]}]}}"""),query)
+                check(query.section==Section.CHILD && query.id=="456")
+                requests++
+                val id=if(requests==1) "789" else "456"
+                return ThreadPage.parse(JSONObject("""{"ok":1,"rootComment":{"id":"$id","user":$author,
+                    "text":"回复开头和完整后半段"},"data":[]}"""),query)
+            }
+        }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var model:HomeModel
+                scenario.onActivity { activity ->
+                    model=HomeModel(activity.application,api,store,reader,api)
+                    model.showPost(post)
+                    activity.setContent { ReaderTheme(model.settings) { ShareApp(model) } }
+                }
+                bounds("长评开头")
+                tap("全文",exact=true)
+                bounds("长评开头和后半段")
+                scenario.onActivity { assertEquals(0,requests) }
+                tap("全文",exact=true)
+                bounds("在网页查看")
+                tap("重试全文")
+                bounds("回复开头和完整后半段")
+                scenario.onActivity {
+                    assertEquals(2,requests)
+                    assertNull(model.detail!!.floor)
+                }
+            }
+        } finally {
+            store.discard(account)
+            store.saveAccounts(emptyList(),"")
+        }
+    }
+
     @Test fun commentTapShowsOrderedActionsAndEditorsOpenOnlyAfterChoice() {
         val store=LocalStore(inst.targetContext,"test-$profile")
         store.saveAccounts(listOf(account),account.uid)

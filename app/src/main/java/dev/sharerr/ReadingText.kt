@@ -223,7 +223,7 @@ internal fun videoSuffixStart(text:String,start:Int,end:Int,url:String):Int? {
         for(span in spans) {
             val lo=(decoded.getSpanStart(span)+starts).coerceAtLeast(prefix.length)
             val hi=(decoded.getSpanEnd(span)+starts).coerceAtMost(text.length)
-            if(hi>lo && text.substring(lo,hi)!="全文") add(lo,hi,readingTarget(span.url.orEmpty(),text.substring(lo,hi)))
+            if(hi>lo && (!card || text.substring(lo,hi)!="全文")) add(lo,hi,readingTarget(span.url.orEmpty(),text.substring(lo,hi)))
         }
         for(match in plainLinks.findAll(text)) {
             val token=if(match.value.startsWith("http")) match.value.trimEnd('.',',',';',')','）','」','』','”') else match.value
@@ -272,7 +272,7 @@ internal fun videoSuffixStart(text:String,start:Int,end:Int,url:String):Int? {
                     at=text.indexOf(highlight,at+highlight.length,ignoreCase=true)
                 }
             }
-            if(text.endsWith("全文")) addStyle(SpanStyle(color=link),text.length-2,text.length)
+            if(card && text.endsWith("全文")) addStyle(SpanStyle(color=link),text.length-2,text.length)
             for(tap in taps) {
                 if(home==null) addStyle(style,tap.start,tap.end)
                 else addLink(LinkAnnotation.Clickable("link-"+tap.start,styles) {

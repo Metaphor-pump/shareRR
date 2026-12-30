@@ -21,7 +21,8 @@ data class Entry(
     val photo: String = "",
     val fullPhoto: String = "",
     val repost: Post? = null,
-    val identity:Identity=Identity.fallback(verified),val fan:FanBadge?=null
+    val identity:Identity=Identity.fallback(verified),val fan:FanBadge?=null,
+    val expansion:CommentExpansion?=null
 )
 
 data class Cursor(val page: Int = 1, val maxId: String = "", val type: String = "0")
@@ -59,6 +60,27 @@ private fun JSONArray.entries(section: Section): List<Entry> = (0 until length()
     optJSONObject(it)?.entry(section)
 }.distinctBy { it.id }
 
+data class CommentExpansion(val preview:String,val full:String,val href:String)
+
+private val fullMarker=Regex("""(?is)(?:<(?:a|span)\b[^>]*>\s*(?:<[^>]+>\s*)*全文\s*(?:</[^>]+>\s*)+|(?:…+|\.{3})\s*全文)\s*$""")
+private val fullHref=Regex("""(?i)\bhref\s*=\s*["']([^"']+)["']""")
+
+private fun JSONObject.commentExpansion(text:String):CommentExpansion? {
+    val suffix=fullMarker.find(text)
+    if(suffix==null && !flag("isLongText") && !flag("is_long_text")) return null
+    val href=suffix?.let { fullHref.find(it.value)?.groupValues?.get(1) }.orEmpty().replace("&amp;","&")
+    val preview=if(suffix==null || !suffix.value.startsWith("<")) text.trimEnd().removeSuffix("全文").trimEnd()
+        else text.take(suffix.range.first).trimEnd()
+    val visible=preview.replace(Regex("<[^>]+>"),"").trimEnd(' ','.','…')
+    fun complete(candidate:String)=candidate.isNotBlank() && candidate!=text &&
+        !fullMarker.containsMatchIn(candidate) && candidate.trim().length>visible.length
+    val full=sequenceOf(value("longTextContent"),optJSONObject("longText")?.value("longTextContent").orEmpty())
+        .firstOrNull(::complete) ?: value("text_raw").takeIf {
+            complete(it) && !it.trimEnd().endsWith("…") && !it.trimEnd().endsWith("...")
+        }?.replace("&","&amp;")?.replace("<","&lt;")?.replace(">","&gt;")?.replace("\n","<br>").orEmpty()
+    return CommentExpansion(preview,full,href)
+}
+
 internal fun JSONObject.entry(section: Section): Entry? {
     val author = optJSONObject("user") ?: if (section == Section.LIKE) this else JSONObject()
     val uid = author.identifier()
@@ -69,12 +91,14 @@ internal fun JSONObject.entry(section: Section): Entry? {
     val full = safeImage(pic?.optJSONObject("large")?.value("url") ?: pic?.value("large").orEmpty())
     val small = safeImage(pic?.value("url").orEmpty()).ifEmpty { full }
     val location = value("region_name").ifEmpty { value("source") }
+    val text=value("text").ifEmpty { value("text_raw") }
     return Entry(id,uid,author.value("screen_name").ifEmpty { "微博用户" },
         safeImage(author.value("profile_image_url").ifEmpty { author.value("avatar_large") }),
-        value("text").ifEmpty { value("text_raw") }, createdMillis(),location,
+        text, createdMillis(),location,
         optInt("like_count",optInt("attitudes_count")),flag("liked"),author.flag("verified"),
         children,maxOf(children.size,optInt("total_number")),small,full.ifEmpty { small },
-        if (section == Section.REPOST) asPost() else null,author.identity(),fanBadge())
+        if (section == Section.REPOST) asPost() else null,author.identity(),fanBadge(),
+        if(section==Section.COMMENT || section==Section.CHILD) commentExpansion(text) else null)
 }
 
 data class ThreadPage(val entries: List<Entry>, val total: Int?, val next: Cursor?, val root: Entry? = null) {
