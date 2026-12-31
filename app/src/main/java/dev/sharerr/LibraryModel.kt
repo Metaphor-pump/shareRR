@@ -10,10 +10,11 @@ import java.net.URLEncoder
 enum class Shelf(val label:String) {
     FAVORITES("我收藏的微博"),LIKES("我的点赞"),HISTORY("浏览历史"),VISITORS("经常访问"),
     FOLLOWS("关注列表"),FANS("粉丝列表"),HOT("热门微博"),CIRCLE("好友圈"),NEARBY("附近的微博"),
-    TOPIC("话题主页"),SUPER("超话社区"),SPECIAL("特别关注"),UNREAD("未读微博"),USER_SEARCH("搜索微博"),EDITS("编辑记录")
+    TOPIC("话题主页"),SUPER("超话社区"),SPECIAL("特别关注"),UNREAD("未读微博"),USER_SEARCH("搜索微博"),EDITS("编辑记录"),PLACE("地点")
 }
 data class LibraryQuery(val kind:Shelf,val uid:String="",val title:String="",val page:Int=1,
-                                  val cursor:String="",val coords:Pair<Double,Double>?=null,val topicId:String="",val keyword:String="",val groupId:String="") {
+                                  val cursor:String="",val coords:Pair<Double,Double>?=null,val topicId:String="",val keyword:String="",val groupId:String="",
+                                  val place:PostPlace?=null) {
     fun path(account:Account):String {
         require(page>0 && (uid.isEmpty() || uid.matches(digits)))
         val self=account.uid==uid || uid.isBlank()
@@ -33,6 +34,7 @@ data class LibraryQuery(val kind:Shelf,val uid:String="",val title:String="",val
             })
             Shelf.FANS -> container(if(self) "231016_-_selffans" else "231051_-_fans_-_$uid")
             Shelf.HOT -> container("102803")
+            Shelf.PLACE -> container(requireNotNull(place).container.also { require(it.matches(placeContainer)) })
             Shelf.NEARBY -> {
                 val (lat,lon)=requireNotNull(coords)
                 require(lat in -90.0..90.0 && lon in -180.0..180.0)
@@ -68,7 +70,7 @@ internal data class LibraryResult(val rows:List<SearchHit>,val hasNext:Boolean,v
             val data=json.requireSuccess().optJSONObject("data") ?: json
             val header=data.optJSONObject("pageInfo") ?: data.optJSONObject("cardlistInfo")
             val items=data.optJSONArray("cards") ?: data.optJSONArray("statuses") ?: data.optJSONArray("users")
-                ?: data.optJSONArray("list") ?: if(data.optInt("total",-1)==0 || header!=null && query.kind==Shelf.TOPIC) JSONArray() else invalidResponse()
+                ?: data.optJSONArray("list") ?: if(data.optInt("total",-1)==0 || header!=null && query.kind in setOf(Shelf.TOPIC,Shelf.PLACE)) JSONArray() else invalidResponse()
             val hits=mutableListOf<SearchHit>()
             val users=query.kind in listOf(Shelf.FANS,Shelf.FOLLOWS)
             fun walk(array:JSONArray?,depth:Int) {
@@ -97,7 +99,7 @@ internal data class LibraryResult(val rows:List<SearchHit>,val hasNext:Boolean,v
             val more=hits.isNotEmpty() && raw !in listOf("0","-1") &&
                 (raw.isBlank() || raw!=query.cursor) && (pages<=0 || query.page<pages) &&
                 !(query.page==1 && hits.size>=total && total>0)
-            if(hits.isEmpty() && items.length()>0 && total!=0 && (0 until items.length()).none {
+            if(query.kind!=Shelf.PLACE && hits.isEmpty() && items.length()>0 && total!=0 && (0 until items.length()).none {
                 items.optJSONObject(it)?.optInt("card_type") in listOf(6,58)
             }) invalidResponse()
             return LibraryResult(hits.distinctBy { it.key },more,raw.take(512),
@@ -183,7 +185,7 @@ internal class LibraryModel(val base:LibraryQuery,val account:Account,private va
                         }
                     }
                 ensureActive()
-                if(kind==Shelf.TOPIC && reset && keyword.isBlank()) {
+                if((kind==Shelf.TOPIC || kind==Shelf.PLACE) && reset && keyword.isBlank()) {
                     description=page.description
                     portrait=page.background
                     if(page.topicId.isNotBlank()) topicId=page.topicId

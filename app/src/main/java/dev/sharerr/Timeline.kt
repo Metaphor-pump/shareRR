@@ -18,7 +18,7 @@ data class Post(
     val fullPics: List<String> = pics, val longText: Boolean = false, val liked: Boolean = false,
     val region: String = "", val media: List<Attachment> = emptyList(),val favorited:Boolean=false,
     val canEdit:Boolean=false,val editableText:String="",val pictureIds:List<String> = emptyList(),val feature:Feature?=null,val visibleCode:Int=-1,
-    val identity:Identity=Identity.fallback(verified)
+    val identity:Identity=Identity.fallback(verified),val place:PostPlace?=null
 )
 // Only mirror interaction state. Each list keeps its own text, media URLs and layout.
 internal fun Post.synced(other:Post):Post=when(other.id) {
@@ -112,6 +112,7 @@ internal fun JSONObject.asPost(depth: Int = 0): Post? {
     val body = value("text").ifBlank { value("text_raw") }
     val nested = if (depth == 0) optJSONObject("retweeted_status")?.asPost(1) else null
     val video = media.any { it.video }
+    val pagePlace=optJSONObject("page_info")?.pagePlace()
     return Post(id, user.value("id").takeIf { it.matches(digits) }.orEmpty(), user.value("screen_name").ifBlank { "微博用户" },
         safeImage(user.value("profile_image_url").ifBlank { user.value("avatar_large") }),
         user.flag("verified"), user.flag("follow_me"), date,
@@ -119,8 +120,8 @@ internal fun JSONObject.asPost(depth: Int = 0): Post? {
         optInt("comments_count"), optInt("attitudes_count"),
         photos.map { it.large }, flag("isLongText") || flag("is_long_text"), flag("attitudes_status") || flag("liked"),
         value("region_name"),media,flag("favorited"),flag("can_edit"),value("raw_text").ifBlank { value("text_raw") },
-        optJSONArray("pic_ids")?.let { array -> List(array.length()) { array.optString(it) } }.orEmpty(),postFeature(),
-        optJSONObject("visible")?.optInt("type",-1) ?: optInt("visible",-1),user.identity())
+        optJSONArray("pic_ids")?.let { array -> List(array.length()) { array.optString(it) } }.orEmpty(),if(pagePlace==null) postFeature() else null,
+        optJSONObject("visible")?.optInt("type",-1) ?: optInt("visible",-1),user.identity(),postPlace(pagePlace))
 }
 
 data class Page(val posts: List<Post>, val next: String?) {

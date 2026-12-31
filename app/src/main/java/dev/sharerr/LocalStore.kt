@@ -175,20 +175,22 @@ object TimelineCodec {
         .put("comments",comments).put("likes",likes)
         .put("fullPics",JSONArray(fullPics)).put("longText",longText).put("liked",liked).put("favorited",favorited).put("region",region)
         .put("canEdit",canEdit).put("editable",editableText).put("pictureIds",JSONArray(pictureIds)).put("feature",feature?.json()).put("audience",visibleCode)
-        .put("identity",identity.json())
+        .put("identity",identity.json()).put("place",place?.json())
         .put("media",JSONArray(media.map { it.snapshot() }))
 
     private fun JSONObject.restore(): Post {
         val pics = getJSONArray("pics")
         val full = optJSONArray("fullPics") ?: pics
+        val feature=optJSONObject("feature")
+        val legacy=feature?.takeIf { it.value("type")=="网页" }?.pagePlace()
         return Post(getString("id"),value("authorId"),value("author"),safeImage(value("avatar")),
             optBoolean("verified"),optBoolean("mutual"),optLong("time"),value("source"),value("html"),
             (0 until pics.length()).map { safeImage(pics.getString(it)) }, optBoolean("video"),
             optJSONObject("repost")?.restore(),optInt("shares"),optInt("comments"),optInt("likes"),
             (0 until pics.length()).map { safeImage(full.optString(it)).ifBlank { safeImage(pics.getString(it)) } },
             optBoolean("longText"),optBoolean("liked"),value("region"),optJSONArray("media")?.restoreMedia().orEmpty(),flag("favorited"),
-            flag("canEdit"),value("editable"),optJSONArray("pictureIds")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty(),optJSONObject("feature")?.feature(),optInt("audience",-1),
-            Identity.restore(optJSONObject("identity"),flag("verified")))
+            flag("canEdit"),value("editable"),optJSONArray("pictureIds")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty(),if(legacy==null) feature?.feature() else null,optInt("audience",-1),
+            Identity.restore(optJSONObject("identity"),flag("verified")),optJSONObject("place")?.pagePlace() ?: legacy)
     }
 
     fun encode(value: Timeline): String {

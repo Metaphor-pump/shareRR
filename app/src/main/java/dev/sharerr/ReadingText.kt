@@ -186,31 +186,52 @@ private val videoPage = Regex("""(?i)^(?:https?:)?//(?:(?:www\.|m\.)?weibo\.(?:c
 // Work in decoded span offsets so the remaining links and emoji keep their original positions.
 internal fun videoSuffixStart(text:String,start:Int,end:Int,url:String):Int? {
     if(start !in text.indices || end !in (start+1)..text.length) return null
-    fun padding(c:Char) = c.isWhitespace() || c=='\u200b' || c=='\ufeff'
-    if((end until text.length).any { !padding(text[it]) }) return null
-    val label=text.substring(start,end).trim(::padding)
+    if((end until text.length).any { !text[it].linkPadding() }) return null
+    val label=text.substring(start,end).trim(Char::linkPadding)
     val generated=label=="微博视频" || label.endsWith("的微博视频") || label.endsWith("的秒拍视频")
     if(!generated && !(videoPage.containsMatchIn(url) && (label==url || label=="视频" || label=="网页链接"))) return null
-    return text.take(start).trimEnd(::padding).length
+    return text.take(start).trimEnd(Char::linkPadding).length
+}
+
+internal fun postBody(decoded:android.text.Spanned,spans:Array<URLSpan>,
+                      singleVideo:Boolean,place:PostPlace?):String {
+    val source=decoded.toString().replace('\uFFFC',' ')
+    if(!singleVideo && place==null) return source
+    var body=source
+    var location=place
+    var video=singleVideo
+    for(span in spans.sortedByDescending { decoded.getSpanEnd(it) }) {
+        val start=decoded.getSpanStart(span)
+        val end=decoded.getSpanEnd(span)
+        if(start<0 || end<=start || end>body.length) continue
+        if((end until body.length).any { !body[it].linkPadding() }) break
+        val url=span.url.orEmpty()
+        if(location!=null && location.matchesSuffix(body.substring(start,end),url)) {
+            body=body.take(start).trimEnd { it.linkPadding() }
+            location=null
+        } else if(video) {
+            val cut=videoSuffixStart(body,start,end,url) ?: break
+            body=body.take(cut)
+            video=false
+        } else break
+        if(location==null && !video) break
+    }
+    return body
 }
 
 @Composable internal fun Rich(
     html:String,home:HomeModel?,modifier:Modifier=Modifier,prefix:String="",body:Boolean=false,
-    prefixUid:String="",maxLines:Int=Int.MAX_VALUE,card:Boolean=false,singleVideo:Boolean=false,mine:Boolean=false,chat:Boolean=false
+    prefixUid:String="",maxLines:Int=Int.MAX_VALUE,card:Boolean=false,singleVideo:Boolean=false,mine:Boolean=false,chat:Boolean=false,place:PostPlace?=null
 ) {
     val context=LocalContext.current
     val faces=remember(context) { readerFaces(context) }
     val link=if(mine) androidx.compose.ui.graphics.Color.White else if(card) Aqua else TealText
     val prefs=LocalPrefs.current
     val highlight=LocalSearchHighlight.current
-    val (value,embedded,pictures)=remember(html,home,prefix,prefixUid,link,highlight,card,singleVideo,mine) {
+    val (value,embedded,pictures)=remember(html,home,prefix,prefixUid,link,highlight,card,singleVideo,mine,place) {
         val decoded=decodedText(html)
         val spans=decoded.getSpans(0,decoded.length,URLSpan::class.java)
-        val source=decoded.toString().replace('\uFFFC',' ')
-        val cut=if(singleVideo) spans.firstNotNullOfOrNull { span ->
-            videoSuffixStart(source,decoded.getSpanStart(span),decoded.getSpanEnd(span),span.url.orEmpty())
-        } else null
-        val raw=if(cut==null) source else source.take(cut)
+        val raw=postBody(decoded,spans,singleVideo,place)
         val startOffset=if(card) raw.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0) else 0
         val text=prefix+raw.substring(startOffset).trimEnd()
         val starts=prefix.length-startOffset

@@ -105,6 +105,7 @@ import android.os.CancellationSignal
             PullToRefreshBox(m.loading && m.rows.isEmpty(),{m.fetch(true)},Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.fillMaxSize(),state=m.list,contentPadding=PaddingValues(gap),
                     verticalArrangement=Arrangement.spacedBy(gap)) {
+                    m.base.place?.let { place -> item("place") { PlaceHeader(home,place,m.description,m.portrait) } }
                     itemsIndexed(records,key={_,row -> row.key}) { index,item ->
                         Column {
                             when(item) {

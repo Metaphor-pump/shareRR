@@ -68,8 +68,9 @@ internal class StoryPage(val videos:Boolean):Destination {
 }
 
 @Composable internal fun FeatureCard(home:HomeModel?,post:Post) {
-    val f=post.feature ?: return
     if(home==null) return
+    post.place?.let { PlaceTag(home,it) }
+    val f=post.feature ?: return
     if(f.kind=="话题") {
         TopicTag(home,f)
         return

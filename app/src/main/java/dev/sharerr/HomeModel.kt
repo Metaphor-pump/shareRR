@@ -406,10 +406,11 @@ class HomeModel(app: Application, private val web: Weibo, private val store: Loc
     internal val history=BrowseHistory(app,store.namespace)
     internal val flags=ReadingFlags(app,store.namespace)
     internal val collections get()= (detailReader as? LibraryApi) ?: web as? LibraryApi
-    internal fun library(kind:Shelf,uid:String="",title:String="",container:String="",groupId:String="") {
+    internal fun library(kind:Shelf,uid:String="",title:String="",container:String="",groupId:String="",place:PostPlace?=null) {
         val active=user ?: return
-        val query=LibraryQuery(kind,uid,title,topicId=container,groupId=groupId)
-        if((current as? LibraryModel)?.base==query) return
+        val query=LibraryQuery(kind,uid,title,topicId=container,groupId=groupId,place=place)
+        val opened=(current as? LibraryModel)?.base
+        if(opened==query || place!=null && opened?.place?.container==place.container) return
         details.add(LibraryModel(query,active,history,collections,viewModelScope,flags))
     }
     internal var operations by mutableStateOf<Set<String>>(emptySet())

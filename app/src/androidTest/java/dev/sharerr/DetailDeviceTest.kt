@@ -449,6 +449,89 @@ class DetailDeviceTest {
         }
     }
 
+    @Test fun placeTagReplacesOnlyTheTrailingLinkAndOpensLocalPosts() {
+        val store=LocalStore(inst.targetContext,"test-$profile")
+        store.saveAccounts(listOf(account),account.uid)
+        val tag="湖畔公园 · 武汉"
+        val location="<a href='https://weibo.com/p/100101B01234'><span><img src='https://example.invalid/poi'></span>武汉·湖畔公园</a>"
+        val sample=JSONObject("""{"id":999,"user":$author,"text":"傍晚随拍 <a href='/k/风景'>#风景#</a> $location",
+            "page_info":{"type":"place","page_title":"武汉·湖畔公园","page_url":"https://m.weibo.cn/p/100101B01234",
+                "content1":"湖畔路","content2":"3人来过 9条微博 8张图片"}}""").asPost()!!
+        fun display(html:String):String {
+            val rich=decodedText(html)
+            return postBody(rich,
+                rich.getSpans(0,rich.length,android.text.style.URLSpan::class.java),true,sample.place)
+        }
+        val video="<a href='https://t.cn/abc'>作者的微博视频</a>"
+        assertEquals("文字",display("文字 $video $location"))
+        assertEquals("文字",display("文字 $location $video"))
+        assertEquals("文字 武汉·湖畔公园",display("文字 武汉·湖畔公园"))
+        assertTrue(display("$location 后面还有内容").contains("武汉·湖畔公园"))
+        val longPlace=PostPlace("武汉·"+"城市自然保护区".repeat(7),"100101B123")
+        val second=sample.copy(id="9999",html="另一处地点",place=longPlace)
+        val feed=object:Weibo by api {
+            override suspend fun feed(account:Account,group:Group,before:String?)=Page(listOf(sample,second),null)
+        }
+        var requests=0
+        val mock=object:DetailApi by api,LibraryApi {
+            override suspend fun show(account:Account,id:String)=sample
+            override suspend fun memberships(account:Account,uid:String)=error("unexpected request")
+            override suspend fun library(account:Account,query:LibraryQuery):JSONObject {
+                requests++
+                assertEquals(Shelf.PLACE,query.kind)
+                assertEquals("100101B01234",query.place?.container)
+                assertNull(query.coords)
+                return JSONObject("""{"ok":1,"data":{"cards":[{"mblog":{"id":819,"text":"公园的其他微博","user":$author}}],"total":1}}""")
+            }
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var home:HomeModel
+            try {
+                scenario.onActivity { activity ->
+                    home=HomeModel(activity.application,feed,store,mock,api)
+                    activity.setContent { ReaderTheme(home.settings) { ShareApp(home) } }
+                }
+                val short=bounds(tag)
+                val long=bounds(longPlace.label)
+                assertEquals(short.height(),long.height())
+                assertTrue(long.right<=inst.targetContext.resources.displayMetrics.widthPixels)
+                bounds("傍晚随拍 #风景#",exact=true)
+                tap("傍晚随拍")
+                bounds("微博正文")
+                SystemClock.sleep(450)
+                val pill=bounds(tag)
+                if(InstrumentationRegistry.getArguments().getString("renderPlaces")=="true") {
+                    val shot=automation.takeScreenshot()
+                    try {
+                        File(inst.targetContext.cacheDir,"place-tag.png").outputStream().use {
+                            shot.compress(Bitmap.CompressFormat.PNG,100,it)
+                        }
+                    } finally { shot.recycle() }
+                }
+                val body=bounds("傍晚随拍 #风景#",exact=true)
+                assertTrue(pill.top>=body.bottom)
+                assertTrue(pill.height()<=26*inst.targetContext.resources.displayMetrics.density)
+                assertNull(find(automation.rootInActiveWindow,"武汉·湖畔公园"))
+                assertNull(find(automation.rootInActiveWindow,"湖畔路"))
+                assertEquals(0,requests)
+                tap(tag)
+                bounds("公园的其他微博")
+                bounds("此地微博")
+                bounds("地图",exact=true)
+                bounds("微博地点页")
+                scenario.onActivity { assertNull(home.page) }
+                tap("返回")
+                bounds("微博正文")
+                SystemClock.sleep(420)
+                assertEquals(pill,bounds(tag))
+                assertEquals(1,requests)
+            } finally {
+                store.discard(account)
+                store.saveAccounts(emptyList(),"")
+            }
+        }
+    }
+
     @Test fun topicPillAndBadgesMatchTheSelectedPostAndBackGoesStraightToIt() {
         val store=LocalStore(inst.targetContext,"test-$profile")
         store.saveAccounts(listOf(account),account.uid)
