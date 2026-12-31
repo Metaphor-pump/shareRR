@@ -171,8 +171,10 @@ data class SearchHints(val words: List<String> = emptyList(),val users: List<Fou
     }
 }
 
-data class HotWord(val word: String,val heat: String="",val pinned: Boolean=false,val rank: Int=0) {
+data class HotWord(val word: String,val heat: String="",val pinned: Boolean=false,val rank: Int=0,
+                   val rankImage:String="",val icon:String="") {
     fun asJson()=JSONObject().put("word",word).put("heat",heat).put("pinned",pinned).put("rank",rank)
+        .put("pic",rankImage).put("icon",icon)
 }
 
 data class HotBoard(val rising: Boolean,val words: List<HotWord>) {
@@ -193,7 +195,8 @@ data class HotBoard(val rising: Boolean,val words: List<HotWord>) {
                     val pic=it.value("pic")
                     val pinned=pic.contains("search_stick")
                     if(!pinned) rank=number.find(pic)?.groupValues?.get(1)?.toInt() ?: rank+1
-                    HotWord(title,it.value("desc_extr").cleanLabel(),pinned,if(pinned) 0 else rank)
+                    HotWord(title,it.value("desc_extr").cleanLabel(),pinned,if(pinned) 0 else rank,
+                        safeImage(pic),safeImage(it.value("icon")))
                 }.distinctBy { it.word }.take(60)
                 if(words.isNotEmpty()) boards+=HotBoard(card.value("title").contains("上升"),words)
             }
@@ -202,7 +205,8 @@ data class HotBoard(val rising: Boolean,val words: List<HotWord>) {
         }
         fun restore(data: JSONArray): List<HotBoard> = data.objects().mapNotNull { group ->
             val words=group.optJSONArray("items").objects().map {
-                HotWord(it.value("word"),it.value("heat"),it.optBoolean("pinned"),it.optInt("rank"))
+                HotWord(it.value("word"),it.value("heat"),it.optBoolean("pinned"),it.optInt("rank"),
+                    safeImage(it.value("pic")),safeImage(it.value("icon")))
             }.filter { it.word.isNotBlank() }
             if(words.isEmpty()) null else HotBoard(group.optBoolean("rising"),words)
         }

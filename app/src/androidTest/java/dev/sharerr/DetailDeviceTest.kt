@@ -2469,7 +2469,7 @@ class DetailDeviceTest {
                     val info=(model.current as SearchModel).hotLists.first().layoutInfo
                     val available=info.viewportEndOffset-info.viewportStartOffset
                     val density=inst.targetContext.resources.displayMetrics.density
-                    val expected=minOf(12,(available/(48*density)).toInt())
+                    val expected=minOf(14,(available/(44*density)).toInt())
                     val visible=info.visibleItemsInfo.count { row ->
                         row.offset>=info.viewportStartOffset && row.offset+row.size<=info.viewportEndOffset
                     }

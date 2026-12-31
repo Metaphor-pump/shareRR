@@ -55,6 +55,19 @@ class SearchTest {
         assertEquals(2,list.rows.size)
         assertNull(list.next)
     }
+    @Test fun rankingArtSurvivesCacheAndRejectsUntrustedLinks() {
+        val board=HotBoard.parse(JSONObject("""{"data":{"cards":[{"card_group":[
+            {"card_type":4,"desc":"顶","pic":"//simg.s.weibo.com/img_search_stick%403x.png"},
+            {"card_type":4,"desc":"词","pic":"https://wx1.sinaimg.cn/img_search_12.png","icon":"//simg.s.weibo.com/hot.png"},
+            {"card_type":4,"desc":"其他","pic":"https://example.org/img_search_13.png","icon":"file:///bad"}
+        ]}]}}""")).single()
+        assertEquals("https://simg.s.weibo.com/img_search_stick%403x.png",board.words[0].rankImage)
+        assertEquals(HotWord("词",rank=12,rankImage="https://wx1.sinaimg.cn/img_search_12.png",
+            icon="https://simg.s.weibo.com/hot.png"),board.words[1])
+        assertEquals(HotWord("其他",rank=13),board.words[2])
+        val items=org.json.JSONArray(board.words.map(HotWord::asJson))
+        assertEquals(board,HotBoard.restore(org.json.JSONArray().put(JSONObject().put("items",items))).single())
+    }
     @Test fun hotAndRisingDoNotMixWithRecommendations() {
         val result=HotBoard.parse(JSONObject("""{"ok":1,"data":{"cards":[
             {"title":"实时热点","card_group":[{"card_type":4,"pic":"img_search_stick%403x.png","desc":"置顶词"},

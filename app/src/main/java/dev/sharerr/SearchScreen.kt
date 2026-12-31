@@ -263,8 +263,13 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
     }
 }
 @Composable private fun RankNumber(word: HotWord) {
-    Box(Modifier.width(29.dp),contentAlignment=Alignment.CenterStart) {
-        if(word.pinned) Icon(Icons.Default.ArrowUpward,"置顶",Modifier.size(18.dp),tint=Color(0xffee664e))
+    val image=word.rankImage
+    var failed by remember(image) { mutableStateOf(false) }
+    Box(Modifier.padding(end=12.dp).size(24.dp),contentAlignment=Alignment.Center) {
+        if(image.isNotBlank() && !failed) {
+            AsyncImage(model=image,contentDescription=if(word.pinned) "置顶" else "第${word.rank}名",
+                modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Fit,onError={ failed=true })
+        } else if(word.pinned) Icon(Icons.Default.ArrowUpward,"置顶",Modifier.size(18.dp),tint=Color(0xffee664e))
         else Text(word.rank.toString(),color=when(word.rank) {
             1->Color(0xffed574d)
             2->Color(0xfff08347)
@@ -304,9 +309,9 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
         if(m.hotError!=null) HotFailure(home,m)
         PullToRefreshBox(m.hotLoading,{m.refreshHot()},Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                // Divide in whole pixels so the twelfth divider stays inside the viewport.
+                // Divide in whole pixels so the fourteenth divider stays inside the viewport.
                 val rowHeight=with(LocalDensity.current) {
-                    (constraints.maxHeight / 12).toDp().coerceIn(48.dp,54.dp)
+                    (constraints.maxHeight / 14).toDp().coerceIn(44.dp,48.dp)
                 }
                 LazyColumn(Modifier.fillMaxSize(),state=m.hotLists[m.ranking]) {
                     val rows=board?.words.orEmpty()
@@ -318,8 +323,11 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
                                 RankNumber(word)
                                 Text(word.word,Modifier.weight(1f),fontSize=14.sp,lineHeight=19.sp,color=Ink)
                                 Text(word.heat,Modifier.padding(start=10.dp),color=Muted,fontSize=12.sp)
+                                if(word.icon.isNotBlank()) AsyncImage(model=word.icon,contentDescription=null,
+                                    modifier=Modifier.padding(start=8.dp).sizeIn(maxWidth=24.dp,maxHeight=24.dp),
+                                    contentScale=ContentScale.Fit)
                             }
-                            HorizontalDivider(Modifier.align(Alignment.BottomStart).padding(start=45.dp),color=Tile)
+                            HorizontalDivider(Modifier.align(Alignment.BottomStart).padding(start=52.dp),color=Tile)
                         }
                     }
                 }
