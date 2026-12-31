@@ -48,3 +48,23 @@ internal fun confirmRecall(json:JSONObject?) {
     if(!data.flag("result") && data.value("recall_text").isBlank() &&
         data.optJSONObject("info")?.value("recall_text").isNullOrBlank()) invalidResponse()
 }
+
+data class ChatReference(val id:String,val label:String,val remaining:String="")
+
+// The mobile send API and WebIM both use a visible quotation. Accept their two
+// delimiters, but never interpret user text as a server-supplied message id.
+private val quotePrefix=Regex("""^「@?([^\r\n：:]{1,64})[:：]([^\r\n]{1,512})」\r?\n(?:- (?:- ){2,}-\r?\n)?""")
+internal fun parseQuote(text:String):ChatReference? {
+    val header=quotePrefix.find(text) ?: return null
+    return ChatReference("","「"+header.groupValues[1]+"："+header.groupValues[2]+"」",text.drop(header.value.length))
+}
+internal fun chatReference(msg:JSONObject):ChatReference? {
+    val ref=msg.optJSONObject("reply_message") ?: msg.optJSONObject("reply_msg") ?: msg.optJSONObject("quote")
+    val id=sequenceOf(ref?.value("mid"),ref?.value("idstr"),ref?.value("id"),
+        msg.value("reply_mid"),msg.value("reply_id")).filterNotNull().firstOrNull { it.matches(digits) && it!="0" }
+        ?: return null
+    val name=ref?.optJSONObject("sender")?.value("screen_name").orEmpty()
+        .ifBlank {ref?.value("sender_screen_name").orEmpty()}
+    val summary=ref?.value("text").orEmpty().ifBlank {ref?.value("content").orEmpty()}.take(160)
+    return ChatReference(id,listOf(name,summary).filter {it.isNotBlank()}.joinToString("：").ifBlank {"查看引用消息"})
+}

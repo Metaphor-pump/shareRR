@@ -180,6 +180,10 @@ internal class PublishText(context:Context,private val model:PublishModel,privat
 }
 
 @Composable internal fun FacePanel(faces:Faces,store:PublishStore,field:PublishText,modifier:Modifier) {
+    FaceGrid(faces,store,modifier,{field.insert(it)},{field.erase()})
+}
+
+@Composable internal fun FaceGrid(faces:Faces,store:PublishStore,modifier:Modifier,insert:(String)->Unit,erase:()->Unit) {
     val categories=listOf("最近","微博表情","Emoji","其他表情","浪小花")
     val scope=rememberCoroutineScope()
     var recent by remember { mutableStateOf(store.recent("faces")) }
@@ -200,7 +204,7 @@ internal class PublishText(context:Context,private val model:PublishModel,privat
             else LazyVerticalGrid(GridCells.Adaptive(50.dp),Modifier.fillMaxSize()) {
                 items(rows,key={it.text}) { face ->
                     Box(Modifier.fillMaxWidth().aspectRatio(1f).clickable {
-                        field.insert(face.text)
+                        insert(face.text)
                         store.record("faces",face.text)
                         recent=store.recent("faces")
                     },contentAlignment=Alignment.Center) {
@@ -219,7 +223,7 @@ internal class PublishText(context:Context,private val model:PublishModel,privat
                     Text(label,color=if(current) Aqua else Ink,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
             }
-            IconButton(onClick={field.erase()}) {
+            IconButton(onClick=erase) {
                 Icon(Icons.AutoMirrored.Outlined.Backspace,"退格",tint=Ink)
             }
         }

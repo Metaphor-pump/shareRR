@@ -1,6 +1,8 @@
 package dev.sharerr
 
+import android.media.AudioManager
 import android.content.Context
+import kotlin.math.roundToInt
 import android.content.pm.ActivityInfo
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
@@ -211,12 +213,18 @@ internal class MovieState(val request: Movie, val player: ExoPlayer, private val
     }
 }
 
+internal fun adjustedLevel(start:Float,drag:Float,height:Int):Float =
+    (start-drag/(height.coerceAtLeast(1)*.65f)).coerceIn(0f,1f)
+
 @Composable fun PlayerScreen(home: HomeModel, request: Movie) {
     val activity = checkNotNull(LocalActivity.current)
     val owner = activity as androidx.lifecycle.LifecycleOwner
     val view = LocalView.current
     val state = remember(request) { MovieState(request,VideoEngine.create(activity),home.settings.config) }
     val player = state.player
+    val gestures=home.settings.config[Option.VIDEO_GESTURES]
+    val audio=remember(activity) { activity.getSystemService(AudioManager::class.java) }
+    var level by remember { mutableStateOf<String?>(null) }
     val floating=(activity as? MainActivity)?.floating==true
     val sites=LocalLaunchSites.current
     val origin=remember(request) { sites.cover }
@@ -234,6 +242,7 @@ internal class MovieState(val request: Movie, val player: ExoPlayer, private val
         val orientation = activity.requestedOrientation
         val oldKeep = view.keepScreenOn
         val bars = WindowCompat.getInsetsController(activity.window,view)
+        val oldBrightness=activity.window.attributes.screenBrightness
         val oldBehavior = bars.systemBarsBehavior
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         bars.hide(WindowInsetsCompat.Type.systemBars())
@@ -248,6 +257,7 @@ internal class MovieState(val request: Movie, val player: ExoPlayer, private val
         onDispose {
             owner.lifecycle.removeObserver(observer)
             player.removeListener(state)
+            activity.window.attributes=activity.window.attributes.apply { screenBrightness=oldBrightness }
             player.release()
             view.keepScreenOn = oldKeep
             bars.show(WindowInsetsCompat.Type.systemBars())
@@ -292,8 +302,8 @@ internal class MovieState(val request: Movie, val player: ExoPlayer, private val
                         }
                     }
                 })
-        }.pointerInput(state.locked,state.index) {
-            if (state.locked) return@pointerInput
+        }.pointerInput(state.locked,state.index,gestures,floating) {
+            if (state.locked || !gestures || floating) return@pointerInput
             var origin=0L
             var distance=0f
             detectHorizontalDragGestures(onDragStart={origin=state.position; distance=0f; state.show()},
@@ -302,6 +312,45 @@ internal class MovieState(val request: Movie, val player: ExoPlayer, private val
                 distance+=delta
                 state.seek=(origin + distance/size.width*minOf(state.length,120000L)).toLong().coerceIn(0,state.length)
             }
+        }.pointerInput(state.locked,state.index,gestures,floating) {
+            if(state.locked || !gestures || floating) return@pointerInput
+            var left=false
+            var start=0f
+            var drag=0f
+            val stream=AudioManager.STREAM_MUSIC
+            val max=audio.getStreamMaxVolume(stream).coerceAtLeast(1)
+            try {
+                detectVerticalDragGestures(onDragStart={ point ->
+                    left=point.x<size.width/2f
+                    drag=0f
+                    start=if(left) activity.window.attributes.screenBrightness.takeIf { it>=0f }
+                        ?: (android.provider.Settings.System.getInt(activity.contentResolver,
+                            android.provider.Settings.System.SCREEN_BRIGHTNESS,128)/255f).coerceIn(0f,1f)
+                    else if(state.muted) 0f else audio.getStreamVolume(stream)/max.toFloat()
+                },onDragEnd={level=null},onDragCancel={level=null}) { change,delta ->
+                    change.consume()
+                    drag+=delta
+                    val value=adjustedLevel(start,drag,size.height)
+                    if(left) {
+                        val brightness=value.coerceAtLeast(.01f)
+                        activity.window.attributes=activity.window.attributes.apply { screenBrightness=brightness }
+                        level="亮度 ${(brightness*100).roundToInt()}%"
+                    } else if(audio.isVolumeFixed) level="设备音量固定"
+                    else {
+                        val volume=(value*max).roundToInt()
+                        if(state.muted && volume==0) level="静音"
+                        else try {
+                            if(audio.getStreamVolume(stream)!=volume) audio.setStreamVolume(stream,volume,0)
+                            if(state.muted && volume>0) {
+                                state.muted=false
+                                player.setAudioAttributes(AudioAttributes.DEFAULT,true)
+                                player.volume=1f
+                            }
+                            level="音量 ${(audio.getStreamVolume(stream)*100f/max).roundToInt()}%"
+                        } catch(_:SecurityException) { level="系统限制音量调整" }
+                    }
+                }
+            } finally { level=null }
         },contentAlignment=Alignment.Center) {
         AndroidView(factory={ context -> TextureView(context).also(player::setVideoTextureView) },
             modifier=Modifier.aspectRatio(state.ratio).fillMaxSize())
@@ -317,8 +366,8 @@ internal class MovieState(val request: Movie, val player: ExoPlayer, private val
         }
         if(state.overlay && !floating && !state.error) CommentOverlay(home,state)
         if (!floating && (state.controls || state.error)) PlayerControls(state,::back)
-        if (state.seek != null || state.turbo) Text(
-            state.seek?.let { mediaTime((it/1000).toInt())+" / "+mediaTime((state.length/1000).toInt()) } ?: "2× 快进中",
+        if (level!=null || state.seek != null || state.turbo) Text(
+            level ?: state.seek?.let { mediaTime((it/1000).toInt())+" / "+mediaTime((state.length/1000).toInt()) } ?: "2× 快进中",
             Modifier.align(Alignment.TopCenter).padding(top=96.dp).background(Color.Black.copy(alpha=.65f))
                 .padding(9.dp),color=Color.White,fontSize=15.sp)
     }

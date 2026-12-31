@@ -196,7 +196,7 @@ internal fun videoSuffixStart(text:String,start:Int,end:Int,url:String):Int? {
 
 @Composable internal fun Rich(
     html:String,home:HomeModel?,modifier:Modifier=Modifier,prefix:String="",body:Boolean=false,
-    prefixUid:String="",maxLines:Int=Int.MAX_VALUE,card:Boolean=false,singleVideo:Boolean=false,mine:Boolean=false
+    prefixUid:String="",maxLines:Int=Int.MAX_VALUE,card:Boolean=false,singleVideo:Boolean=false,mine:Boolean=false,chat:Boolean=false
 ) {
     val context=LocalContext.current
     val faces=remember(context) { readerFaces(context) }
@@ -285,8 +285,8 @@ internal fun videoSuffixStart(text:String,start:Int,end:Int,url:String):Int? {
     }
     if(value.isNotEmpty()) Text(value,if(pictures!=null) modifier.track(pictures.site) else modifier,
         onTextLayout={ pictures?.layout=it },
-        color=if(mine) androidx.compose.ui.graphics.Color.White else Ink,fontSize=(prefs.font-if(body) .45f else 1.4f).sp,
-        lineHeight=(prefs.font+if(body) 10.5f+prefs.gap else 6.5f+prefs.gap).sp,inlineContent=embedded,
+        color=if(mine) androidx.compose.ui.graphics.Color.White else Ink,fontSize=if(chat) 16.sp else (prefs.font-if(body) .45f else 1.4f).sp,
+        lineHeight=if(chat) 23.sp else (prefs.font+if(body) 10.5f+prefs.gap else 6.5f+prefs.gap).sp,inlineContent=embedded,
         maxLines=maxLines,overflow=TextOverflow.Ellipsis)
 }
 

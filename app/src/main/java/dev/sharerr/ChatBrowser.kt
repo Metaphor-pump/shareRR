@@ -29,7 +29,6 @@ internal class ChatBrowser(val chat:ChatModel, directory:Boolean, owner:Coroutin
     var problem by mutableStateOf<String?>(null)
         private set
 
-    private var roster by mutableStateOf(emptyList<ChatParticipant>())
     var loadingMembers by mutableStateOf(false)
         private set
     var memberError by mutableStateOf(false)
@@ -38,17 +37,17 @@ internal class ChatBrowser(val chat:ChatModel, directory:Boolean, owner:Coroutin
     init {
         if(directory && chat.peer.group) scope.launch {
             loadingMembers=true
-            try { roster=chat.members() }
+            try { chat.members() }
             catch(c:CancellationException) { throw c }
             catch(_:Exception) { memberError=true }
             finally { loadingMembers=false }
         }
     }
 
-    private val known by derivedStateOf { (roster+chat.participants).distinctBy { it.uid } }
+    private val known by derivedStateOf { (chat.roster.values+chat.participants).distinctBy { it.uid } }
     val people by derivedStateOf {
         val key=term.trim()
-        known.filter { key.isEmpty() || it.name.contains(key,true) || it.uid.contains(key) }
+        known.filter { key.isEmpty() || it.name.contains(key,true) || it.nick.contains(key,true) || it.role.contains(key) || it.uid.contains(key) }
     }
     val matches by derivedStateOf {
         val key=term.trim()

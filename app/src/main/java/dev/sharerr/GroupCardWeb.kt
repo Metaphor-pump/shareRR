@@ -86,7 +86,7 @@ internal suspend fun submitGroupJoin(context:Context,account:Account,link:ChatGr
 }
 
 private suspend fun WebView.submitWebIm(path:String,endpoint:String,fields:Map<String,String>):JSONObject? {
-    require(endpoint in setOf("groupchat/apply_join.json","groupchat/recall.json","2/direct_messages/recall.json"))
+    require(endpoint in RoomAction.entries.map { it.endpoint } || endpoint in setOf("groupchat/apply_check.json","groupchat/apply_join.json","groupchat/recall.json","2/direct_messages/recall.json"))
     val web=this
     return withTimeoutOrNull(15000) {
         val url="https://api.weibo.com/webim/$path"
@@ -154,13 +154,58 @@ internal suspend fun loadGroupNotifications(context:Context,account:Account,befo
     return withContext(Dispatchers.Default) { parseGroupNotifications(data) }
 }
 
+private fun rosterPath(id:String)="query_group.json?source=209678993&is_pc=1&query_member=1"+
+    "&query_all_member=1&sort_by_jp=1&query_member_count=5000&id=$id"
+
+internal suspend fun groupNicks(context:Context,account:Account,id:String):Map<String,String> {
+    require(id.matches(digits))
+    val rows=groupDocument(context,account,"groupchat/query_nick.json?source=209678993&gid=$id")
+        ?.optJSONArray("nick_infos") ?: return emptyMap()
+    return buildMap {
+        for(index in 0 until rows.length()) {
+            val row=rows.optJSONObject(index) ?: continue
+            val uid=row.value("uid")
+            val nick=row.value("nick").trim()
+            if(uid.matches(digits) && nick.isNotEmpty()) put(uid,nick)
+        }
+    }
+}
+
 internal suspend fun loadChatMembers(context:Context,account:Account,peer:ChatPeer):List<ChatParticipant> {
     require(peer.group)
-    val data=groupDocument(context,account,"query_group.json?source=209678993&is_pc=1&query_member=1"+
-        "&sort_by_jp=1&query_member_count=5000&id="+peer.id) ?: invalidResponse()
+    val data=groupDocument(context,account,rosterPath(peer.id)) ?: invalidResponse()
     if(data.optJSONArray("member_infos")==null) invalidResponse()
+    val nicks=try { withTimeoutOrNull(3500) { groupNicks(context,account,peer.id) }.orEmpty() }
+        catch(e:CancellationException) { throw e } catch(_:Exception) { emptyMap() }
     return withContext(Dispatchers.Default) {
         val card=groupCard(data,peer.id) ?: invalidResponse()
-        card.people.map { ChatParticipant(it.uid,it.name,it.face) }
+        card.people.map { ChatParticipant(it.uid,it.name,it.face,card.role(it.uid),nicks[it.uid].orEmpty()) }
+            .sortedBy { if(it.uid==card.owner) 0 else if(it.role.isNotEmpty()) 1 else 2 }
     }
+}
+
+internal suspend fun submitRoomChange(context:Context,account:Account,link:ChatGroupLink,edit:RoomChange,
+                                      verify:suspend ()->Unit):String {
+    val path=rosterPath(link.id)
+    val response=withGroupDocument(context,account,path) { web,data ->
+        val card=groupCard(data,link.id) ?: invalidResponse()
+        val request=edit.request(link.id,account.uid,card)
+        if(checkMembership(context,account,link.id)!=true) invalidResponse()
+        verify()
+        web.submitWebIm(path,request.path,request.fields+("source" to "209678993"))
+    }
+    return roomResult(response,edit.action)
+}
+
+internal suspend fun reviewInGroup(context:Context,account:Account,notice:GroupNotification,
+                                   allow:Boolean,verify:suspend ()->Unit) {
+    val action=reviewRequest(notice,allow)
+    val path="query_group.json?source=209678993&id="+notice.groupId
+    val reply=withGroupDocument(context,account,path) { web,initial ->
+        val group=groupCard(initial,notice.groupId) ?: invalidResponse()
+        if(!group.manages(account.uid)) throw RemoteIssue(RemoteIssue.Kind.WEB,"仅群主和管理员可以审核")
+        verify()
+        web.submitWebIm(path,action.path,action.fields+("source" to "209678993"))
+    } ?: invalidResponse()
+    confirmReview(reply,notice,allow)
 }

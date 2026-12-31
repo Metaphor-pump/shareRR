@@ -129,6 +129,7 @@ import kotlinx.coroutines.*
                         Rich(info.bulletin.replace("\n","<br>"),home)
                     }
                 }
+                if(joined && !loading) RoomSettings(home,link,account,info) { refresh++ }
                 SectionTitle("群简介")
                 Text(info.summary.ifBlank { "暂无群简介" },Modifier.padding(horizontal=22.dp,vertical=8.dp),
                     color=if(info.summary.isBlank()) Muted else Ink)

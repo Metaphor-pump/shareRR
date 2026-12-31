@@ -57,6 +57,20 @@ internal fun parseGroupNotifications(data:JSONObject):List<GroupNotification> {
     return rows.asReversed().distinctBy { it.id }
 }
 
+internal fun reviewRequest(notice:GroupNotification,allow:Boolean):Submission {
+    require(notice.status=="待处理" && !notice.applicant?.uid.isNullOrBlank())
+    require(listOf(notice.id,notice.groupId).all { it.matches(digits) && !it.startsWith('0') })
+    return Submission("groupchat/apply_check.json",mapOf("id" to notice.groupId,"mid" to notice.id,
+        "status" to if(allow) "2" else "8"))
+}
+
+internal fun confirmReview(reply:JSONObject,notice:GroupNotification,allow:Boolean) {
+    val message=reply.optJSONObject("message") ?: invalidResponse()
+    if(reply.has("error") || reply.optInt("error_code")!=0 ||
+        message.value("idstr").ifBlank {message.value("id")}!=notice.id ||
+        message.value("gid")!=notice.groupId || message.optInt("status")!=(if(allow) 2 else 8)) invalidResponse()
+}
+
 internal class GroupNotifications(private val account:Account,private val api:MessageApi,owner:CoroutineScope):Destination {
     private val scope=CoroutineScope(owner.coroutineContext+SupervisorJob(owner.coroutineContext.job))
     val list=LazyListState()
@@ -68,11 +82,31 @@ internal class GroupNotifications(private val account:Account,private val api:Me
         private set
     var error by mutableStateOf<String?>(null)
         private set
+    var reviewing by mutableStateOf(false)
+        private set
+    fun canReview(notice:GroupNotification)=notice.status=="待处理" && !notice.applicant?.uid.isNullOrBlank() &&
+        notice.applicant.uid!=account.uid && notice.groupId.isNotEmpty()
+    fun review(notice:GroupNotification,allow:Boolean,show:(String)->Unit) {
+        if(loading || reviewing || notice !in rows || !canReview(notice)) return
+        reviewing=true
+        scope.launch {
+            try {
+                api.reviewApplication(account,notice,allow)
+                ensureActive()
+                rows=rows.map { if(it==notice) it.copy(status=if(allow) "已同意" else "已拒绝") else it }
+                show("已处理入群申请")
+            } catch(e:CancellationException) { throw e }
+            catch(e:Exception) {
+                show(if(e is RemoteIssue && e.kind==RemoteIssue.Kind.WEB) e.message.orEmpty()
+                    else "未确认审核结果，请刷新群通知后核对")
+            } finally { reviewing=false }
+        }
+    }
     private var retryOlder=false
     init { fetch() }
     fun retry()=fetch(retryOlder)
     fun fetch(older:Boolean=false) {
-        if(loading || older && !more) return
+        if(loading || reviewing || older && !more) return
         val cursor=if(older) rows.last().id else ""
         retryOlder=older
         loading=true
@@ -96,7 +130,14 @@ internal class GroupNotifications(private val account:Account,private val api:Me
 }
 
 @Composable internal fun GroupNotificationScreen(home:HomeModel,page:GroupNotifications) {
+    var decision by remember(page) { mutableStateOf<Pair<GroupNotification,Boolean>?>(null) }
+    decision?.let { (item,allow) ->
+        ConfirmAction(if(allow) "同意入群" else "拒绝入群",
+            "确认"+(if(allow) "同意" else "拒绝")+item.applicant?.name+" 加入「"+item.title+"」？",
+            {decision=null}) { page.review(item,allow,home::notify) }
+    }
     Column(Modifier.fillMaxSize()) {
+        if(page.reviewing) LinearProgressIndicator(Modifier.fillMaxWidth())
         TitleBar("群通知",LocalExit.current) {
             ToolIcon(Icons.Default.Refresh,"刷新群通知") { page.fetch() }
         }
@@ -118,7 +159,10 @@ internal class GroupNotifications(private val account:Account,private val api:Me
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             if(notice.time>0) Text(date(notice.time),color=Muted,fontSize=12.sp)
                             Spacer(Modifier.weight(1f))
-                            if(notice.status.isNotBlank()) Text(notice.status,color=Aqua,fontSize=13.sp)
+                            if(page.canReview(notice)) {
+                                TextButton(enabled=!page.reviewing && !page.loading,onClick={decision=notice to false}) {Text("拒绝")}
+                                TextButton(enabled=!page.reviewing && !page.loading,onClick={decision=notice to true}) {Text("同意")}
+                            } else if(notice.status.isNotBlank()) Text(notice.status,color=Aqua,fontSize=13.sp)
                         }
                     }
                 }

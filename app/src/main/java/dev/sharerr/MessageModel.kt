@@ -13,6 +13,7 @@ class InboxList(val kind: InboxKind) {
     var loading by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var next by mutableIntStateOf(1)
+    var refreshing by mutableStateOf(false)
     var retryOlder=false
 
     fun merge(page: InboxPage, n: Int) {
@@ -118,12 +119,12 @@ class MessageCenter(val account: Account, private val api: MessageApi, owner: Co
         update()
     }
 
-    fun fetch(kind: InboxKind, older: Boolean=false) {
+    fun fetch(kind: InboxKind, older: Boolean=false,background:Boolean=false) {
         val list=lists.getValue(kind)
         val n=if(older) list.next else 1
-        if (list.loading || n==0) return
+        if (list.loading || list.refreshing || n==0) return
         list.retryOlder=older
-        list.loading=true
+        if(background) list.refreshing=true else list.loading=true
         list.error=null
         jobs.launch {
             try {
@@ -131,7 +132,9 @@ class MessageCenter(val account: Account, private val api: MessageApi, owner: Co
                 ensureActive()
                 // Newly joined groups can be absent from the first inbox page.
                 val recent=if(kind==InboxKind.CHATS && n==1) list.rows.filter { it.key in openedGroups } else emptyList()
-                list.merge(page,n)
+                if(background && list.loaded) {
+                    list.rows=(page.rows+list.rows).distinctBy { it.key }
+                } else list.merge(page,n)
                 if(recent.isNotEmpty()) list.rows=(list.rows+recent).distinctBy { it.key }
                 if (n==1 && !kind.conversations) {
                     seen[kind]=server[kind]
@@ -140,15 +143,18 @@ class MessageCenter(val account: Account, private val api: MessageApi, owner: Co
                 }
             } catch(c: CancellationException) { throw c }
             catch(e: Exception) {
-                list.error=if ((e as? RemoteIssue)?.kind==RemoteIssue.Kind.EXPIRED) "请重新登录后再查看消息"
+                if(!background || (e as? RemoteIssue)?.kind==RemoteIssue.Kind.EXPIRED)
+                    list.error=if ((e as? RemoteIssue)?.kind==RemoteIssue.Kind.EXPIRED) "请重新登录后再查看消息"
                     else "暂时无法加载${kind.label}"
-            } finally { list.loading=false }
+            } finally { list.loading=false;list.refreshing=false }
         }
     }
 
     fun conversation(peer: ChatPeer):ChatModel {
         var first=true
-        return ChatModel(account,peer,api,jobs) { newest ->
+        val count=lists.getValue(if(peer.stranger) InboxKind.STRANGERS else InboxKind.CHATS)
+            .rows.firstOrNull { it.key==peer.key }?.unread ?: 0
+        return ChatModel(account,peer,api,jobs,initialUnread=count) { newest ->
             val kind=if(peer.stranger) InboxKind.STRANGERS else InboxKind.CHATS
             val list=lists.getValue(kind)
             val current=list.rows.firstOrNull { it.key==peer.key }
@@ -184,7 +190,7 @@ class NoticeDestination(val center: MessageCenter, start: InboxKind): Destinatio
 }
 
 class ChatModel(val account: Account, val peer: ChatPeer, private val api: MessageApi,
-                owner: CoroutineScope, private val received:(ChatLine?)->Unit): Destination {
+                owner: CoroutineScope, private val initialUnread:Int=0, private val received:(ChatLine?)->Unit): Destination {
     private val jobs=owner.child()
     val list=LazyListState()
     internal var origin:androidx.compose.ui.geometry.Rect?=null
@@ -208,7 +214,7 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
     internal var recallNotice by mutableStateOf<String?>(null)
     private val recalled=mutableSetOf<String>()
     internal fun canRecall(line:ChatLine)=line.uid==account.uid && line.id !in recalled && line.id!="0"
-    private fun ChatLine.withdrawn()=copy(text="你撤回了一条消息",photo="",full="",extraPictures=emptyList(),shares=emptyList())
+    private fun ChatLine.withdrawn()=copy(text="你撤回了一条消息",photo="",full="",extraPictures=emptyList(),shares=emptyList(),reference=null)
     internal fun recall(line:ChatLine) {
         if(recalling!=null || !canRecall(line) || line !in rows) return
         recalling=line.id
@@ -230,7 +236,13 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
     var goToLatest by mutableIntStateOf(0)
     var participants by mutableStateOf(emptyList<ChatParticipant>())
         private set
-    internal suspend fun members()=api.members(account,peer)
+    internal var roster by mutableStateOf(emptyMap<String,ChatParticipant>())
+        private set
+    internal suspend fun members()=api.members(account,peer).also { people ->
+        currentCoroutineContext().ensureActive()
+        jobs.ensureActive()
+        roster=people.associateBy { it.uid }
+    }
     internal var pendingMessages by mutableIntStateOf(0)
         private set
     internal fun atLatest() { pendingMessages=0 }
@@ -238,17 +250,61 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
         private set
     var selectedLine by mutableStateOf("")
         private set
+    internal var locating by mutableStateOf(false)
+        private set
+    private val linkedReplies=mutableMapOf<String,String>()
+    private var awaitingQuote:Pair<String,String>?=null
+    private var firstNewest=""
+    internal val hasReadMarker get()=readBoundary.isNotBlank() || initialUnread>0 && firstNewest.isNotBlank()
+    internal fun showReadMarker() {
+        if(!hasReadMarker) return
+        seek("尚未找到上次阅读位置") {
+            readBoundary.takeIf { id -> id.isNotEmpty() && rows.any {it.id==id} }
+        }
+    }
+    internal fun followQuote(line:ChatLine) {
+        if(locating) return
+        val quote=line.quoteBlock ?: return
+        val target=linkedReplies[line.id] ?: quote.id
+        seek("无法唯一定位原消息，可在聊天记录中继续查找") {
+            val candidates=rows.dropWhile { it.id!=line.id }.drop(1)
+            if(target.isNotBlank()) candidates.firstOrNull { it.id==target }?.id
+            else candidates.singleOrNull { it.quote()==quote.label }?.id
+        }
+    }
+    private fun seek(missing:String,match:()->String?) {
+        if(locating) return
+        match()?.let { locate(it);return }
+        if(loading) { recallNotice="正在同步，请稍后再试"; return }
+        locating=true
+        jobs.launch {
+            try {
+                for(page in 1..5) {
+                    if(!more) break
+                    readEarlier()
+                    match()?.let { locate(it);return@launch }
+                }
+                recallNotice=missing+if(more) "，可再次点击继续向前查找" else ""
+            } catch(c:CancellationException) { throw c }
+            catch(_:Exception) { recallNotice="消息加载失败，请重试" }
+            finally { locating=false }
+        }
+    }
     fun locate(id:String) {
         val index=rows.indexOfFirst {it.id==id}
         if(index<0) return
         val viewport=list.layoutInfo.viewportSize.height
         list.requestScrollToItem(index,-viewport/3)
+        goToLatest=0
         selectedLine=id
     }
     fun clearSelection(id:String) { if(id==selectedLine) selectedLine="" }
     private fun merge(page:ChatPage,older:Boolean) {
         if(page.title.isNotBlank() && (!older || title.isBlank())) title=page.title
-        if(!loaded) readBoundary=page.lastReadMid
+        if(!loaded) {
+            readBoundary=page.lastReadMid
+            firstNewest=page.newestFirst.firstOrNull()?.id.orEmpty()
+        }
         if(peer.group) {
             val people=LinkedHashMap<String,ChatParticipant>()
             fun add(item:ChatParticipant) {
@@ -264,18 +320,29 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
             participants=people.values.toList()
         }
         val incoming=page.newestFirst.map { if(it.id in recalled) it.withdrawn() else it }
+        if(!older) awaitingQuote?.let { (content,source) ->
+            incoming.firstOrNull { it.uid==account.uid && it.text==content && rows.none { old -> old.id==it.id } }?.let {
+                linkedReplies[it.id]=source
+                awaitingQuote=null
+            }
+        }
         val merged=when {
+            incoming.isEmpty() -> rows
             older -> rows+incoming
-            peer.group && rows.firstOrNull()?.id!=serverCursor && rows.isNotEmpty() -> {
-                // Keep locally acknowledged sends above overlapping, slightly older server pages.
-                val receipts=rows.takeWhile { it.id!=serverCursor }
-                (incoming+receipts).sortedWith(compareByDescending<ChatLine> { it.id.length }.thenByDescending { it.id })+rows
+            rows.isNotEmpty() && (rows.first().id!=serverCursor || !after(incoming.last().id,serverCursor)) -> {
+                // An overlapping page can lag a send receipt or a newer poll.
+                (incoming+rows).sortedWith(compareByDescending<ChatLine> { it.id.length }.thenByDescending { it.id })
             }
             else -> incoming+rows
         }.distinctBy { it.id }
         if(older || !loaded) more=merged.size>rows.size
+        // New arrivals must not move the count-based marker while older pages load.
+        if(readBoundary.isEmpty() && initialUnread>0 && (!loaded || older)) {
+            val start=merged.indexOfFirst { it.id==firstNewest }
+            if(start>=0 && initialUnread<merged.size-start) readBoundary=merged[start+initialUnread].id
+        }
         if(!older && merged.size>rows.size) {
-            if(!list.canScrollBackward || merged.first().uid==account.uid) goToLatest++
+            if(selectedLine.isEmpty() && (!list.canScrollBackward || merged.first().uid==account.uid)) goToLatest++
             else pendingMessages+=merged.size-rows.size
         }
         rows=merged
@@ -297,11 +364,12 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
     private var retryHistory=false
     private var refreshPending=false
     // Fetch from the last server page, not the send receipt. Other members may have posted meanwhile.
+    private fun after(id:String,cursor:String)=id.length>cursor.length || id.length==cursor.length && id>cursor
     private var serverCursor=""
     init { fetch() }
 
     fun fetch(older: Boolean=false, automatic: Boolean=false) {
-        if (loading || older && !more || automatic && error!=null) return
+        if (loading || older && !more || automatic && (locating || retryHistory && error!=null)) return
         loading=true
         error=null
         retryHistory=older
@@ -312,7 +380,9 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
                 val page=api.chat(account,peer,before,since)
                 ensureActive()
                 merge(page,older)
-                if(!older) page.newestFirst.firstOrNull()?.let { serverCursor=it.id }
+                if(!older) page.newestFirst.firstOrNull()?.let {
+                    if(after(it.id,serverCursor)) serverCursor=it.id
+                }
             } catch(c: CancellationException) { throw c }
             catch (e: Exception) {
                 error=if(peer.group && e is RemoteIssue && e.kind!=RemoteIssue.Kind.FORMAT) e.message
@@ -341,6 +411,7 @@ class ChatModel(val account: Account, val peer: ChatPeer, private val api: Messa
                     else -> { api.send(account,peer,content); null }
                 }
                 ensureActive()
+                if(quoted!=null) awaitingQuote=content to quoted.id
                 if(receipt!=null && rows.none { it.id==receipt.id })
                     merge(ChatPage(title,listOf(receipt)),false)
                 if(photo==selected) photo=null

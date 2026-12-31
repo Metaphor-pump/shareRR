@@ -110,14 +110,16 @@ private fun JSONObject.messageTime(): Long {
 }
 
 data class InboxItem(val key: String, val actor: Entry, val post: Post?=null,
-                     val peer: ChatPeer?=null, val unread: Int=0) {
+                     val peer: ChatPeer?=null, val unread: Int=0,val subscription:Boolean=false) {
     companion object {
         fun parse(row: JSONObject, kind: InboxKind): InboxItem? {
             if (kind.conversations) {
                 val peer = ChatPeer.parse(row,kind==InboxKind.STRANGERS) ?: return null
                 val actor = Entry(peer.id,if (peer.group) "" else peer.id,peer.name,peer.face,
                     row.value("text"),row.messageTime(),"",0,false,false)
-                return InboxItem(peer.key,actor,peer=peer,unread=row.optInt("unread").coerceAtLeast(0))
+                return InboxItem(peer.key,actor,peer=peer,unread=row.optInt("unread").coerceAtLeast(0),
+                    subscription=!peer.group && (row.flag("is_subscription") || row.flag("is_subscribe") ||
+                        row.value("type") in setOf("subscription","subscribe") || row.value("subscription_id").toLongOrNull()?.let { it>0 }==true))
             }
             val status = row.optJSONObject("status") ?: row.optJSONObject("mblog")
             val post = status?.asPost() ?: if (kind==InboxKind.MENTION || kind==InboxKind.LIKES && row.has("mid"))
@@ -151,7 +153,10 @@ data class InboxPage(val rows: List<InboxItem>, val more: Boolean) {
 
 data class ChatLine(val id: String, val uid: String, val name: String, val face: String,
                     val text: String, val time: Long, val photo: String="", val full: String="",
-                    val extraPictures:List<ChatPicture> = emptyList(),val shares:List<ChatShare> = emptyList()) {
+                    val extraPictures:List<ChatPicture> = emptyList(),val shares:List<ChatShare> = emptyList(),val reference:ChatReference?=null) {
+    private val inlineQuote by lazy { parseQuote(text) }
+    internal val quoteBlock get()=reference ?: inlineQuote
+    internal val messageBody get()=inlineQuote?.remaining ?: body
     internal val pictures get()=if(photo.isBlank()) extraPictures else listOf(ChatPicture(photo,full.ifBlank {photo}))+extraPictures
     internal val body get()=text.takeUnless {
         photo.isNotEmpty() && it.trim()=="[图片]" || shares.any { card -> card.url==it.trim() || card.shortUrl.isNotEmpty() && card.shortUrl==it.trim() }
@@ -162,7 +167,7 @@ data class ChatLine(val id: String, val uid: String, val name: String, val face:
     }
     internal val preview get()=shares.firstOrNull()?.title ?: text.ifBlank { if(photo.isNotBlank()) "[图片]" else "[附件]" }
 }
-data class ChatParticipant(val uid:String,val name:String,val face:String="")
+data class ChatParticipant(val uid:String,val name:String,val face:String="",val role:String="",val nick:String="")
 
 data class ChatPage(val title: String, val newestFirst: List<ChatLine>,
                     val participants:List<ChatParticipant> = emptyList(),val lastReadMid:String="") {
@@ -198,10 +203,10 @@ data class ChatPage(val title: String, val newestFirst: List<ChatLine>,
                 val first=pictures.firstOrNull()
                 ChatLine(id,uid,msg.value("sender_screen_name").ifBlank { user?.value("screen_name").orEmpty() },
                     user?.face().orEmpty(),text,msg.messageTime(),first?.small.orEmpty(),
-                    first?.original.orEmpty(),pictures.drop(1),chatShares(msg))
+                    first?.original.orEmpty(),pictures.drop(1),chatShares(msg),chatReference(msg))
             }
             if (array.length()>0 && rows.isEmpty()) invalidResponse()
-            val mid=data.value("last_read_mid").takeIf {it.matches(digits) && it!="0"}.orEmpty()
+            val mid=data.value("last_read_mid").ifBlank { data.value("last_read_id") }.takeIf {it.matches(digits) && it!="0"}.orEmpty()
             return ChatPage(data.value("title"),(if(peer.group) rows.reversed() else rows).distinctBy { it.id },
                 profiles.values.toList(),mid)
         }
@@ -221,6 +226,7 @@ internal fun groupReceipt(json:JSONObject,peer:ChatPeer,uid:String):ChatLine? {
 }
 
 interface MessageApi {
+    suspend fun reviewApplication(account:Account,notice:GroupNotification,allow:Boolean):Unit = invalidResponse()
     suspend fun groupNotifications(account:Account,before:String):List<GroupNotification> = invalidResponse()
     suspend fun members(account:Account,peer:ChatPeer):List<ChatParticipant> = emptyList()
     suspend fun groupsForChat(account:Account):List<InboxItem> = invalidResponse()

@@ -14,6 +14,17 @@ class GroupNotificationsTest {
       {"id":"82","type":499,"group_info":{"id":"27"},"msg":{"title":"摄影群","content1":"已加入群聊"}}
     ]}"""))
 
+    @Test fun onlyPendingRequestsCanBeReviewedAndConfirmationMustMatch() {
+        val item=items.last().copy(status="待处理")
+        assertThrows(IllegalArgumentException::class.java) { reviewRequest(items.last(),true) }
+        assertEquals(mapOf("id" to "27","mid" to "81","status" to "2"),reviewRequest(item,true).fields)
+        assertEquals("8",reviewRequest(item,false).fields["status"])
+        val confirmation=JSONObject("""{"message":{"id":81,"gid":27,"status":2}}""")
+        confirmReview(confirmation,item,true)
+        assertThrows(RemoteIssue::class.java) { confirmReview(confirmation,item,false) }
+        assertThrows(RemoteIssue::class.java) { confirmReview(confirmation,item.copy(groupId="33"),true) }
+    }
+
     @Test fun handlesNoticesAndJoinRequests() {
         assertEquals(listOf("82","81"),items.map { it.id })
         assertEquals("已加入群聊",items.first().body)

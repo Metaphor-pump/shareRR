@@ -16,6 +16,15 @@ internal class ConversationSettings(c:Context,namespace:String,uid:String) {
         if(k.startsWith("hide-") && v is Long) k.drop(5) to v else null
     }.toMap())
         private set
+    private var subscriptions by mutableStateOf(file.getStringSet("subscriptions",emptySet()).orEmpty().toSet())
+    private var regular by mutableStateOf(file.getStringSet("regular",emptySet()).orEmpty().toSet())
+    fun subscribed(item:InboxItem)=item.key in subscriptions || item.subscription && item.key !in regular
+    fun categorize(item:InboxItem) {
+        val add=!subscribed(item)
+        subscriptions=if(add) subscriptions+item.key else subscriptions-item.key
+        regular=if(add) regular-item.key else regular+item.key
+        file.edit { putStringSet("subscriptions",subscriptions);putStringSet("regular",regular) }
+    }
     fun pin(id:String) {
         pinned=if(id in pinned) pinned-id else pinned+id
         file.edit {putStringSet("pinned",pinned)}
@@ -72,6 +81,9 @@ internal class ConversationSettings(c:Context,namespace:String,uid:String) {
             } else {
                 DropdownMenuItem(text={Text(if(id in options.pinned) "取消置顶" else "置顶会话（本机）")},
                     onClick={options.pin(id);close()})
+                if(item.peer?.group==false && !item.peer.stranger)
+                    DropdownMenuItem(text={Text(if(options.subscribed(item)) "移回普通私信" else "移入订阅消息")},
+                        onClick={options.categorize(item);close()})
                 DropdownMenuItem(text={Text("屏蔽会话（本机）")},onClick={ options.block(id);close() })
                 DropdownMenuItem(text={Text("删除会话（本机）")},onClick={deleting=true})
             }

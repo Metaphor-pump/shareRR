@@ -673,6 +673,25 @@ class DetailDeviceTest {
                     SystemClock.sleep(500)
                 }
                 bounds("视频选项")
+                fun vertical(left:Boolean) {
+                    val start=SystemClock.uptimeMillis()
+                    fun send(action:Int,f:Float) {
+                        val e=MotionEvent.obtain(start,SystemClock.uptimeMillis(),action,
+                            metrics.widthPixels*(if(left) .22f else .78f),metrics.heightPixels*(.58f-.23f*f),0)
+                        inst.sendPointerSync(e)
+                        e.recycle()
+                        SystemClock.sleep(18)
+                    }
+                    send(MotionEvent.ACTION_DOWN,0f)
+                    try {
+                        for(i in 1..10) send(MotionEvent.ACTION_MOVE,i/10f)
+                        bounds(if(left) "亮度 " else "音量 ")
+                    } finally { send(MotionEvent.ACTION_UP,1f) }
+                }
+                var originalBrightness=0f
+                scenario.onActivity {originalBrightness=it.window.attributes.screenBrightness}
+                vertical(true)
+                vertical(false)
                 slide(.11f)
                 scenario.onActivity {assertNotNull(model.movie)}
                 tap("视频选项")
@@ -683,7 +702,10 @@ class DetailDeviceTest {
                 inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                 SystemClock.sleep(400)
                 slide(.65f)
-                scenario.onActivity {assertNull(model.movie)}
+                scenario.onActivity {
+                    assertNull(model.movie)
+                    assertEquals(originalBrightness,it.window.attributes.screenBrightness,.001f)
+                }
                 tap("消息",exact=true)
                 bounds("收到的评论")
                 slide(.11f)
@@ -2829,6 +2851,61 @@ class DetailDeviceTest {
             tap("返回",exact=true)
             bounds("添加账号")
             checkWindow()
+        }
+    }
+
+    @Test fun releaseDialogAndChatExtrasUseOnlyLocalFixtures() {
+        val store=LocalStore(inst.targetContext,"test-$profile")
+        store.saveAccounts(listOf(account),account.uid)
+        var sends=0
+        val mock=object:MessageApi {
+            override suspend fun unread(account:Account)=Unread()
+            override suspend fun inbox(account:Account,kind:InboxKind,page:Int)=InboxPage.parse(
+                JSONObject("""{"ok":1,"data":[{"user":{"id":91,"screen_name":"测试作者"},"text":"订阅样例","is_subscription":1}]}"""),kind,page)
+            override suspend fun chat(account:Account,peer:ChatPeer,before:String,since:String)=ChatPage("模拟私信",listOf(
+                ChatLine("90","91","测试作者","","「测试作者：引用源」\n引用正文",90),
+                ChatLine("87","91","测试作者","","引用源",87)))
+            override suspend fun send(account:Account,peer:ChatPeer,text:String) {assertEquals("模拟发送",text);sends++}
+            override fun close() {}
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var home:HomeModel
+            try {
+                scenario.onActivity { activity ->
+                    home=HomeModel(activity.application,api,store,api,api,mock)
+                    home.settings.change(home.settings.config.with(Option.ENTER_SEND,true))
+                    activity.setContent { ReaderTheme(home.settings) { ShareApp(home) } }
+                }
+                bounds("正文摘要")
+                tap("消息",exact=true)
+                tap("订阅消息")
+                tap("订阅样例",750)
+                tap("移回普通私信")
+                tap("全部会话")
+                tap("订阅样例")
+                tap("「测试作者：引用源」")
+                scenario.onActivity { assertEquals("87",(home.current as ChatModel).selectedLine) }
+                tap("聊天表情")
+                bounds("微博表情")
+                tap("显示键盘")
+                scenario.onActivity { (home.current as ChatModel).text="模拟发送" }
+                tap("模拟发送")
+                inst.waitForIdleSync()
+                inst.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
+                bounds("发私信",exact=true)
+                scenario.onActivity { activity ->
+                    assertEquals(1,sends)
+                    activity.setContent { ReaderTheme(home.settings) {
+                        UpdateDialog(query={ AppRelease("99.0.0","测试版本说明",1,5,"") }) {}
+                    } }
+                }
+                bounds("发现新版本 99.0.0")
+                bounds("测试版本说明")
+                bounds("下载更新")
+            } finally {
+                store.discard(account)
+                store.saveAccounts(emptyList(),"")
+            }
         }
     }
 

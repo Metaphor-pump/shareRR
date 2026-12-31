@@ -101,7 +101,7 @@ internal fun ChatPage.enriched(history:JSONObject,peer:ChatPeer):ChatPage {
             msg.value("from_uid").ifBlank { msg.optJSONObject("from_user")?.value("id").orEmpty() }!=line.uid) return@map line
         val shares=line.shares.ifEmpty { chatShares(msg) }
         val pictures=line.pictures.ifEmpty { chatPictures(msg,"") }
-        line.copy(shares=shares,photo=pictures.firstOrNull()?.small.orEmpty(),
+        line.copy(shares=shares,reference=line.reference ?: chatReference(msg),photo=pictures.firstOrNull()?.small.orEmpty(),
             full=pictures.firstOrNull()?.original.orEmpty(),extraPictures=pictures.drop(1))
     })
 }

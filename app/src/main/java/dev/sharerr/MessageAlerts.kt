@@ -50,6 +50,16 @@ import kotlinx.coroutines.*
     }
 }
 
+internal fun Preferences.systemType(type:Option)=choice("notify-"+type.name,this[type].toString())=="true"
+
+// Preserve the previous per-type notification setting when first changing just the badge.
+internal fun Preferences.withBadge(type:Option,on:Boolean)=
+    with("notify-"+type.name,systemType(type).toString()).with(type,on)
+
+internal fun Unread.forNotification(p:Preferences)=filtered(p.copy(flags=p.flags+
+    listOf(Option.MENTIONS,Option.COMMENTS,Option.LIKES,Option.DIRECT,Option.FOLLOW_ALERTS)
+        .associateWith { p.systemType(it) }))
+
 internal object MessageAlerts {
     const val OPEN="dev.sharerr.OPEN_MESSAGES"
     private const val CHANNEL="messages"
@@ -74,13 +84,18 @@ internal object MessageAlerts {
         c.getSystemService(NotificationManager::class.java).apply { cancel(ID);cancel(ID+1) }
         c.getSharedPreferences("alerts",Context.MODE_PRIVATE).edit { remove("last") }
     }
-    private fun channel(p:Preferences)=if(p[Option.SILENT_MESSAGES]) "messages_quiet" else CHANNEL
+    private fun channel(p:Preferences)=when {
+        p[Option.SILENT_MESSAGES] -> "messages_quiet"
+        p[Option.VIBRATE] -> "messages_vibrate"
+        else -> CHANNEL
+    }
     private fun channel(c:Context,p:Preferences):String {
         val silent=p[Option.SILENT_MESSAGES]
         val key=channel(p)
-        val channel=NotificationChannel(key,if(silent)"静音消息" else "未读消息",
+        val channel=NotificationChannel(key,if(silent)"静音消息" else if(p[Option.VIBRATE]) "未读消息（振动）" else "未读消息",
             if(silent) NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_DEFAULT)
-        if(silent) {channel.setSound(null,null);channel.enableVibration(false)}
+        channel.enableVibration(!silent && p[Option.VIBRATE])
+        if(silent) channel.setSound(null,null)
         c.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         return key
     }
@@ -108,7 +123,7 @@ internal object MessageAlerts {
         file.edit { putLong(key,matches.maxOf { it.time }) }
     }
     fun show(c: Context, user: Account, settings: Preferences, counts: Unread) {
-        val unread=counts.filtered(settings)
+        val unread=counts.forNotification(settings)
         if (!settings[Option.SYSTEM_ALERTS] || !allowed(c,settings)) return
         if (unread.total==0) {
             c.getSystemService(NotificationManager::class.java).cancel(ID)

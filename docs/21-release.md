@@ -1,5 +1,7 @@
 # Android 构建和发布
 
+日常开发在 `dev` 上提交并推送。普通分支推送只在 `main` 上触发构建。准备发布时把已验证的提交合入 `main` 并推送，再按下方步骤发布版本。若 `dev` 已有面向 `main` 的拉取请求，更新该请求也会触发检查。
+
 [Android 工作流](../.github/workflows/android.yml) 在推送到 `main`、向 `main` 提交 PR 或手动运行时，使用 JDK 21 和 Android SDK 37.0。它运行文档与发布脚本检查、单元测试和 Lint，编译设备测试并构建 Release APK。测试报告保留 7 天。设备交互测试需另行在模拟器执行。原版 APK 和 DEX 索引只保留在本地，CI 使用 `scripts/check.py --source-only`。
 
 ## 发布一个版本

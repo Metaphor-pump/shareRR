@@ -149,8 +149,8 @@ internal val settingWeight=FontWeight.Medium
                 SectionTitle(title)
                 pages.forEach { link(it) }
             }
-            Text("ShareRR "+BuildConfig.VERSION_NAME,Modifier.fillMaxWidth().padding(top=16.dp),
-                color=Muted,fontSize=13.sp,textAlign=TextAlign.Center)
+            HorizontalDivider(color=Tile)
+            UpdateRow()
         }
         SettingsPage.THEME -> ThemeSettings(store)
         SettingsPage.STYLE -> PostStyleSettings(store)
@@ -177,6 +177,7 @@ internal val settingWeight=FontWeight.Medium
             store.OptionRow(Option.DRAG_CLOSE,"拖动退出图片预览")
             SectionTitle("视频")
             store.OptionRow(Option.MOVIE_MUTED,"默认静音播放")
+            store.OptionRow(Option.VIDEO_GESTURES,"视频滑动手势","左侧调亮度，右侧调媒体音量，横向调进度")
             store.OptionRow(Option.PLAY_NEXT,"自动播放下一段视频","仅限同一条微博内的视频")
         }
         SettingsPage.DOWNLOADS -> DownloadSettings(store)
@@ -233,6 +234,12 @@ internal val settingWeight=FontWeight.Medium
     }
 }
 
+@Composable private fun ChatPreferences(store:PreferenceStore) {
+    SectionTitle("群聊与私信")
+    store.OptionRow(Option.ENTER_SEND,"回车发送消息","实体键盘可用 Shift + 回车换行")
+    store.OptionRow(Option.FOLD_SUBSCRIPTIONS,"折叠订阅类私信","在消息列表长按会话可调整分类")
+}
+
 @Composable private fun MessageSettings(store:PreferenceStore) {
     val p=store.config
     val context=LocalContext.current
@@ -240,14 +247,13 @@ internal val settingWeight=FontWeight.Medium
         store.change(store.config.with(Option.SYSTEM_ALERTS,granted))
         if(!granted) android.widget.Toast.makeText(context,"通知权限未开启，可在系统设置中开启",android.widget.Toast.LENGTH_LONG).show()
     }
-    store.OptionRow(Option.UNREAD,"未读消息提醒","在底栏和消息页显示未读数")
-    if(!p[Option.UNREAD]) return
+    store.OptionRow(Option.UNREAD,"未读消息提醒","管理消息红点和系统通知")
+    if(!p[Option.UNREAD]) { ChatPreferences(store);return }
     SectionTitle("提醒类型")
-    store.OptionRow(Option.MENTIONS,"@我的微博和评论")
-    store.OptionRow(Option.COMMENTS,"收到的评论")
-    store.OptionRow(Option.LIKES,"收到的赞")
-    store.OptionRow(Option.DIRECT,"私信")
-    store.OptionRow(Option.FOLLOW_ALERTS,"新增关注")
+    for((type,label) in listOf(Option.MENTIONS to "@我的微博和评论",Option.COMMENTS to "收到的评论",
+        Option.LIKES to "收到的赞",Option.DIRECT to "私信",Option.FOLLOW_ALERTS to "新增关注")) {
+        ToggleRow(label,on=p[type]) { store.change(p.withBadge(type,it)) }
+    }
     HorizontalDivider(color=Tile)
     ToggleRow("系统通知","只显示条数，后台检查受系统省电策略影响",p[Option.SYSTEM_ALERTS]) { enable ->
         when {
@@ -259,11 +265,24 @@ internal val settingWeight=FontWeight.Medium
                 .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,context.packageName))
         }
     }
+    if(p[Option.SYSTEM_ALERTS]) {
+        SectionTitle("系统通知类型")
+        for((type,label) in listOf(Option.MENTIONS to "提及",Option.COMMENTS to "评论",
+            Option.LIKES to "赞",Option.DIRECT to "私信和群聊",Option.FOLLOW_ALERTS to "关注")) {
+            ToggleRow(label+"通知",on=p.systemType(type)) { store.change(p.with("notify-"+type.name,it.toString())) }
+        }
+    }
+    ChatPreferences(store)
     if(!p[Option.SYSTEM_ALERTS]) return
     Choice("后台检查周期",p.choice("notifyMinutes","15")+" 分钟",listOf("15","30","60","120","240").map { "$it 分钟" }) {
         store.change(p.with("notifyMinutes",it.substringBefore(' ')))
     }
     store.OptionRow(Option.SILENT_MESSAGES,"静音通知")
+    if(!p[Option.SILENT_MESSAGES]) store.OptionRow(Option.VIBRATE,"通知振动","振动效果受系统通知渠道设置影响")
+    SettingRow("系统通知设置","调整铃声和通知渠道",click={
+        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,context.packageName))
+    })
     store.OptionRow(Option.DO_NOT_DISTURB,"免打扰时段")
     if(p[Option.DO_NOT_DISTURB]) {
         TimeSetting(store,"quietStart","开始时间",1320)

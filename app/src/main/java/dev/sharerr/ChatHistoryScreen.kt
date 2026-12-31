@@ -67,7 +67,7 @@ import coil3.compose.AsyncImage
                     AuthorAvatar(home,who.uid,who.name,who.face,Modifier.size(40.dp))
                     Column(Modifier.weight(1f).padding(horizontal=10.dp)) {
                         Text(who.name.ifBlank {who.uid},maxLines=1,fontSize=15.sp,color=Strong,overflow=TextOverflow.Ellipsis)
-                        Text("UID "+who.uid,color=Muted,fontSize=12.sp)
+                        Text(listOf(who.role,who.nick,"UID "+who.uid).filter(String::isNotBlank).joinToString(" · "),color=Muted,fontSize=12.sp)
                     }
                     TextButton(onClick={page.messagesFrom(who)}) {Text("发言")}
                     IconButton(enabled=who.name.isNotBlank() && !chat.sending,onClick={

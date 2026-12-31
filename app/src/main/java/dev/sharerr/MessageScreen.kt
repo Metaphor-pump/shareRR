@@ -10,6 +10,11 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -62,6 +67,8 @@ import kotlinx.coroutines.launch
     popup?.let { ChatOptions(home,it) {popup=null} }
     val prefs=LocalPrefs.current
     val unread=center.unread.filtered(prefs)
+    val subscriptions=center.chats.rows.filter { options?.subscribed(it)==true && !options.removed(it) }
+    val folded=prefs[Option.FOLD_SUBSCRIPTIONS]
     var menu by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
@@ -91,7 +98,7 @@ import kotlinx.coroutines.launch
                     DropdownMenuItem(text={Text("新关注")},onClick={
                         menu=false;center.seenFollows();home.library(Shelf.FANS,center.account.uid,"我的粉丝")
                     })
-                    for(label in listOf("消息","群聊列表","已屏蔽和删除的会话")) if(label!=mode)
+                    for(label in listOf("消息","群聊列表","订阅消息","已屏蔽和删除的会话")) if(label!=mode)
                         DropdownMenuItem(text={Text(label)},onClick={menu=false;mode=label;if(label!="群聊列表") center.chats.list.requestScrollToItem(0)})
                     DropdownMenuItem(text={Text("消息设置")},onClick={menu=false;home.settingsPage=SettingsPage.MESSAGES})
                     DropdownMenuItem(text={Text("在微博网页版打开")},onClick={menu=false;home.open("message","消息")})
@@ -129,7 +136,8 @@ import kotlinx.coroutines.launch
                         Text(mode,Modifier.weight(1f),color=Aqua,fontSize=15.sp)
                         TextButton(onClick={mode="消息"}) {Text("全部会话")}
                     }
-                    if(mode!="群聊列表") Text("本机屏蔽只影响列表，微博返回的总未读数仍会包含这些会话。长按可恢复。",Modifier.padding(12.dp),fontSize=12.sp,color=Muted)
+                    if(mode=="订阅消息") Text("长按会话可移回普通私信或屏蔽。分类仅保存在本机。",Modifier.padding(12.dp),fontSize=12.sp,color=Muted)
+                    if(mode=="已屏蔽和删除的会话") Text("本机屏蔽只影响列表，微博返回的总未读数仍会包含这些会话。长按可恢复。",Modifier.padding(12.dp),fontSize=12.sp,color=Muted)
                 }
                 if (!searching && mode=="消息") item("actions") {
                     Category("@我的微博和评论",Icons.Default.AlternateEmail,unread.mentions) {
@@ -147,6 +155,10 @@ import kotlinx.coroutines.launch
                 if(!searching && (groups || mode=="消息")) item("group-notifications") {
                     Category("群通知",Icons.Default.People,0,home::groupNotifications)
                 }
+                if(!searching && mode=="消息" && folded && subscriptions.isNotEmpty()) item("subscriptions") {
+                    Category("订阅消息",Icons.Default.Mail,if(prefs[Option.UNREAD] && prefs[Option.DIRECT])
+                        subscriptions.sumOf {it.unread} else 0) {mode="订阅消息";list.list.requestScrollToItem(0)}
+                }
                 val source=when {
                     !groups -> list.rows
                     !list.loaded && list.error!=null -> center.chats.rows.filter { it.peer?.group==true }
@@ -155,7 +167,8 @@ import kotlinx.coroutines.launch
                 val results=source.filter {
                     val removed=options?.removed(it)==true
                     val include=when(mode) {
-                        "消息" -> !removed
+                        "消息" -> !removed && (!folded || searching || options?.subscribed(it)!=true)
+                        "订阅消息" -> !removed && options?.subscribed(it)==true
                         "群聊列表" -> it.peer?.group==true && !removed
                         else -> removed
                     }
@@ -169,6 +182,7 @@ import kotlinx.coroutines.launch
                     InboxFooter(home,center,list,when {
                         searching -> "没有匹配的会话"
                         groups -> "暂无已加入的群聊"
+                        mode=="订阅消息" -> "暂无订阅消息，长按私信可移入"
                         else -> "暂无私信"
                     },results.isEmpty())
                 }
@@ -176,7 +190,11 @@ import kotlinx.coroutines.launch
         }
     }
     val active=LocalForeground.current
-    BackHandler(active && mode!="消息") {mode="消息"}
+    WhileReading(center,active && home.homeTab=="消息" && home.current==null && home.page==null &&
+        !searching && mode=="消息" && list.loaded,20_000,immediate=false) {
+        if(!list.list.isScrollInProgress && !list.list.canScrollBackward) center.fetch(InboxKind.CHATS,background=true)
+    }
+    BackHandler(active && mode!="消息") {mode="消息";center.chats.list.requestScrollToItem(0)}
     BackHandler(active && searching) { endSearch() }
 }
 
@@ -384,10 +402,21 @@ import kotlinx.coroutines.launch
     var withdraw by remember(chat) { mutableStateOf<ChatLine?>(null) }
     val context=androidx.compose.ui.platform.LocalContext.current
     val composer=remember { FocusRequester() }
+    val enterSends=LocalPrefs.current[Option.ENTER_SEND]
+    var faces by remember(chat) { mutableStateOf(false) }
+    val keyboard=LocalSoftwareKeyboardController.current
+    BackHandler(faces) { faces=false }
+    val canSend=(chat.text.isNotBlank() || chat.photo!=null) && chat.loaded && !chat.sending
+    fun sendNow() {
+        // Read the live draft in ChatModel. The IME can commit text and
+        // invoke Send before Compose has recomputed the button state.
+        if(home.current===chat && home.page==null) chat.send()
+    }
     actions?.let { line ->
         ActionListDialog({actions=null}) {
             ActionListItem("引用回复",!chat.sending) {
                 actions=null
+                faces=false
                 chat.reply=line
                 composer.requestFocus()
             }
@@ -425,7 +454,7 @@ import kotlinx.coroutines.launch
     }
     val picker=androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { if(it!=null && !chat.sending) chat.photo=it }
-    WhileReading(chat,active && home.current===chat && chat.loaded && home.page==null,10_000,immediate=false) {
+    WhileReading(chat,active && home.current===chat && chat.loaded && home.page==null && gallery==null && !chat.locating,4_000,immediate=false) {
         if (chat.loaded && !chat.sending) chat.fetch(automatic=true)
     }
     LaunchedEffect(chat.goToLatest) {
@@ -441,7 +470,7 @@ import kotlinx.coroutines.launch
             Box {
                 ToolIcon(Icons.Default.MoreVert,"会话选项") { menu=true }
                 DropdownMenu(menu,{menu=false}) {
-                    if(boundary>0) DropdownMenuItem(text={Text("回到上次阅读位置")},onClick={menu=false;chat.locate(rows[boundary].id)})
+                    if(chat.hasReadMarker && boundary!=0) DropdownMenuItem(text={Text("回到上次阅读位置")},onClick={menu=false;chat.showReadMarker()})
                     if(peer.group) {
                         DropdownMenuItem(text={Text("群资料")},onClick={menu=false;home.showChatGroup(ChatGroupLink(peer.id,chat.title))})
                         DropdownMenuItem(text={Text("群成员")},onClick={menu=false;home.chatTools(chat,true)})
@@ -454,11 +483,12 @@ import kotlinx.coroutines.launch
                 }
             }
         }
+        if(chat.locating) LinearProgressIndicator(Modifier.fillMaxWidth())
         val away by remember(chat) { derivedStateOf { chat.list.canScrollBackward } }
         LaunchedEffect(chat,away) { if(!away) chat.atLatest() }
         Box(Modifier.fillMaxWidth().weight(1f)) {
         LazyColumn(Modifier.fillMaxSize(),state=chat.list,reverseLayout=true,
-            contentPadding=PaddingValues(horizontal=13.dp,vertical=8.dp)) {
+            contentPadding=PaddingValues(horizontal=16.dp,vertical=8.dp)) {
             itemsIndexed(rows,key={_,m->m.id}) { i,m ->
                 val mine=m.uid==chat.account.uid
                 val previous=rows.getOrNull(i+1)
@@ -471,25 +501,43 @@ import kotlinx.coroutines.launch
                     label="消息定位")
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(highlight).padding(vertical=7.dp),
                     horizontalArrangement=if(mine) Arrangement.End else Arrangement.Start) {
-                    if(!mine) AuthorAvatar(home,m.uid,m.name.ifEmpty {peer.name},m.face.ifEmpty {peer.face},Modifier.size(38.dp))
-                    Column(Modifier.padding(horizontal=9.dp).fillMaxWidth(.72f),
+                    if(!mine) AuthorAvatar(home,m.uid,m.name.ifEmpty {peer.name},m.face.ifEmpty {peer.face},Modifier.size(40.dp))
+                    Column(Modifier.padding(horizontal=10.dp).fillMaxWidth(.74f),
                         horizontalAlignment=if(mine) Alignment.End else Alignment.Start) {
-                        if(peer.group && !mine) Text(m.name,color=Muted,fontSize=11.sp,lineHeight=16.sp)
+                        if(peer.group && !mine) {
+                            val member=chat.roster[m.uid]
+                            val name=member?.nick?.takeIf { it.isNotBlank() } ?: m.name.ifBlank { m.uid }
+                            val label=member?.role?.takeIf { it.isNotBlank() }?.let { "$it · $name" } ?: name
+                            Text(label,Modifier.combinedClickable(
+                            onClick={if(m.uid.matches(digits)) home.showPerson(m.uid,m.name,m.face)},
+                            onLongClick={chat.mention(m.name);composer.requestFocus()}).padding(bottom=4.dp),
+                            color=Muted,fontSize=12.sp,lineHeight=16.sp)
+                        }
+                        m.quoteBlock?.let { quote ->
+                            val original=if(quote.id.isEmpty()) null else chat.rows.find {it.id==quote.id}
+                            Row(Modifier.padding(bottom=4.dp).clip(RoundedCornerShape(6.dp)).background(Tile)
+                                .combinedClickable(onClick={chat.followQuote(m)},onLongClick={actions=m})
+                                .height(IntrinsicSize.Min).padding(horizontal=9.dp,vertical=7.dp)) {
+                                Spacer(Modifier.width(3.dp).fillMaxHeight().background(Accent))
+                                Text(original?.quote() ?: quote.label,Modifier.padding(start=7.dp),fontSize=13.sp,
+                                    lineHeight=18.sp,color=Ink,maxLines=2,overflow=TextOverflow.Ellipsis)
+                            }
+                        }
                         if(m.photo.isNotBlank()) ChatPhotos(m.pictures,{gallery=it},{actions=m})
                         for(card in m.shares) SharedMessage(home,card) { actions=m }
-                        if(m.body.isNotBlank() || m.photo.isBlank() && m.shares.isEmpty()) Box(Modifier.clip(RoundedCornerShape(8.dp))
+                        if(m.messageBody.isNotBlank() || m.photo.isBlank() && m.shares.isEmpty() && m.quoteBlock==null) Box(Modifier.clip(RoundedCornerShape(8.dp))
                             .background(if(mine) Accent else CardBg)
                             .combinedClickable(onLongClick={actions=m},onClick={
                                 if(m.text.isBlank()) home.open(peer.web,"私信")
-                            }).padding(horizontal=12.dp,vertical=9.dp)) {
-                            Rich(m.body.ifBlank { "在微博查看附件" }.replace("\n","<br>"),home,mine=mine)
+                            }).padding(horizontal=12.dp,vertical=10.dp)) {
+                            Rich(m.messageBody.ifBlank { "在微博查看附件" }.replace("\n","<br>"),home,mine=mine,chat=true)
                         }
                     }
-                    if(mine) AuthorAvatar(home,m.uid,chat.account.name,chat.account.avatar,Modifier.size(38.dp))
+                    if(mine) AuthorAvatar(home,m.uid,chat.account.name,chat.account.avatar,Modifier.size(40.dp))
                 }
                 if(i==boundary && i>0) Row(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
                     HorizontalDivider(Modifier.weight(1f),color=Tile)
-                    Text("上次读到这里",Modifier.padding(horizontal=12.dp),color=Muted,fontSize=12.sp)
+                    Text("上次读到这里 · ${i} 条新消息",Modifier.padding(horizontal=12.dp),color=Muted,fontSize=11.sp)
                     HorizontalDivider(Modifier.weight(1f),color=Tile)
                 }
             }
@@ -538,16 +586,45 @@ import kotlinx.coroutines.launch
             if(peer.group) IconButton(enabled=!chat.sending,onClick={home.chatTools(chat,true)}) {
                 Icon(Icons.Default.AlternateEmail,"提及群成员",tint=Muted)
             }
-            BasicTextField(chat.text,{chat.text=it},Modifier.focusRequester(composer).weight(1f).background(Back,RoundedCornerShape(6.dp))
-                .padding(horizontal=12.dp,vertical=10.dp),maxLines=5,textStyle=TextStyle(color=Strong,fontSize=15.sp,lineHeight=22.sp),
+            BasicTextField(chat.text,{chat.text=it},Modifier.focusRequester(composer)
+                .onPreviewKeyEvent { event ->
+                    if(enterSends && (event.key==Key.Enter || event.key==Key.NumPadEnter) && !event.isShiftPressed) {
+                        if(event.type==KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount==0) sendNow()
+                        true
+                    } else false
+                }.weight(1f).background(Back,RoundedCornerShape(6.dp))
+                .padding(horizontal=12.dp,vertical=10.dp),maxLines=5,textStyle=TextStyle(color=Strong,fontSize=16.sp,lineHeight=22.sp),
+                keyboardOptions=KeyboardOptions(imeAction=if(enterSends) ImeAction.Send else ImeAction.Default),
+                keyboardActions=KeyboardActions(onSend={if(enterSends) sendNow()}),
                 cursorBrush=SolidColor(Aqua),enabled=!chat.sending,decorationBox={ content ->
                     if(chat.text.isEmpty()) Text(if(peer.group) "发群消息" else "发私信",color=Muted,fontSize=15.sp,lineHeight=22.sp)
                     content()
                 })
-            IconButton(onClick=chat::send,enabled=(chat.text.isNotBlank() || chat.photo!=null) && !chat.sending && chat.loaded) {
+            IconButton(onClick={
+                faces=!faces
+                if(faces) keyboard?.hide() else { composer.requestFocus();keyboard?.show() }
+            },enabled=!chat.sending,modifier=Modifier.size(40.dp)) {
+                Icon(if(faces) Icons.Default.Keyboard else Icons.Default.Face,if(faces) "显示键盘" else "聊天表情",tint=Muted)
+            }
+            IconButton(onClick=::sendNow,enabled=canSend) {
                 if(chat.sending) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp)
                 else Icon(Icons.AutoMirrored.Filled.Send,if(peer.group) "发送群消息" else "发送私信",tint=if(chat.text.isBlank() && chat.photo==null || !chat.loaded) Muted else Aqua)
             }
+        }
+        if(faces) {
+            val ime=WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
+            LaunchedEffect(ime) { if(ime>0) { kotlinx.coroutines.delay(350); faces=false } }
+            val table=remember { readerFaces(context) }
+            FaceGrid(table,remember(chat) {home.publishStore(chat.account.uid)},
+                Modifier.fillMaxWidth().height(220.dp),insert={ if(!chat.sending) chat.text+=it },
+                erase={
+                    val value=chat.text
+                    if(value.isNotEmpty() && !chat.sending) {
+                        val last=value.lastIndexOf('[')
+                        chat.text=if(last>=0 && value.substring(last) in table.weibo) value.take(last)
+                            else value.dropLast(Character.charCount(value.codePointBefore(value.length)))
+                    }
+                })
         }
     }
     gallery?.let { Gallery(it) { gallery=null } }
