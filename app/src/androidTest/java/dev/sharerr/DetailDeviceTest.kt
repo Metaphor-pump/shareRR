@@ -834,6 +834,44 @@ class DetailDeviceTest {
         }
     }
 
+    @Test fun doubleTapTitleRefreshesFromScrolledPositionAcrossDetachedPages() {
+        val store=LocalStore(inst.targetContext,"test-$profile")
+        store.saveAccounts(listOf(account),account.uid)
+        val old=(1..24).map { post.copy(id=it.toString(),html="原微博第${it}条") }
+        store.save(profile,Timeline(old,end=true),Group.ALL)
+        store.anchor(account.uid,Group.ALL,Anchor("15",0))
+        var calls=0
+        val traffic=object: Weibo by api {
+            override suspend fun feed(account:Account,group:Group,before:String?):Page {
+                calls++
+                return Page(old.map { it.copy(id="9"+it.id,html="最新微博第${it.id}条") },null)
+            }
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var model:HomeModel
+            try {
+                scenario.onActivity { activity ->
+                    model=HomeModel(activity.application,traffic,store,api,api)
+                    activity.setContent { ReaderTheme(model.settings) { ShareApp(model) } }
+                }
+                val top=bounds("原微博第15条").top
+                val title=bounds("全部微博")
+                tapAt(title.exactCenterX(),title.exactCenterY(),2)
+                bounds("最新微博第1条")
+                automation.waitForIdle(150,3000)
+                assertEquals(top.toFloat(),bounds("最新微博第1条").top.toFloat(),2f)
+                scenario.onActivity {
+                    assertEquals(1,calls)
+                    assertEquals("91",model.timeline.posts.first().id)
+                    assertEquals(old.size,model.timeline.posts.size)
+                }
+            } finally {
+                store.discard(account)
+                store.saveAccounts(emptyList(),"")
+            }
+        }
+    }
+
     @Test fun clippedCardUsesVisiblePartAndRestoresItsOffset() {
         val store=LocalStore(inst.targetContext,"test-$profile")
         store.saveAccounts(listOf(account),account.uid)

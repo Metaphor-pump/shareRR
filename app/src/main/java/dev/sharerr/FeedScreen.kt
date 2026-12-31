@@ -135,11 +135,20 @@ internal fun feedArrival(old:List<Post>,first:Int,updated:List<Post>,visible:Int
             }
         }
     }
+    fun revealLatest() {
+        // Both refresh paths publish the merged timeline before the next layout.
+        // The list still describes the outgoing viewport at this point.
+        val transition=feedArrival(posts,list.firstVisibleItemIndex,visiblePosts(m.timeline),
+            list.layoutInfo.visibleItemsInfo.size)
+        val offset=list.firstVisibleItemScrollOffset
+        if (transition.start==0 && offset==0) return
+        arrival=transition
+        list.requestScrollToItem(transition.start,offset)
+    }
     fun refresh() {
-        if (m.loading) return
+        if (m.loading || arrival!=null) return
         refreshing = true
-        // Override stable-key anchoring on the first layout with the refreshed rows.
-        m.refresh { list.requestScrollToItem(0) }
+        m.refresh(onRefreshed=::revealLatest)
     }
     fun tab() {
         if (menu != Menu.NONE) { menu=Menu.NONE; return }
@@ -281,12 +290,8 @@ internal fun feedArrival(old:List<Post>,first:Int,updated:List<Post>,visible:Int
                                 ) { label ->
                                     if(label!=null) Button(onClick={
                                         if(pendingPage==null || m.newPage!==pendingPage || m.loading) return@Button
-                                        val next=m.timeline.merge(pendingPage,false)
-                                        val transition=feedArrival(posts,list.firstVisibleItemIndex,visiblePosts(next),
-                                            list.layoutInfo.visibleItemsInfo.size)
-                                        arrival=transition
-                                        m.acceptFeed(next)
-                                        list.requestScrollToItem(transition.start,list.firstVisibleItemScrollOffset)
+                                        m.acceptFeed(m.timeline.merge(pendingPage,false))
+                                        revealLatest()
                                     }) { Text("有 ${label} 条新微博") }
                                 }
                             }
@@ -501,6 +506,6 @@ internal fun plain(html: String) = decodedText(html).toString().replace("\uFFFC"
         horizontalArrangement=Arrangement.Center) {
         Icon(icon,label,Modifier.size(20.dp),tint=Muted)
         if(count > 0) Text(if(count>=10000) "%.1f万".format(count/10000.0) else count.toString(),
-            Modifier.padding(start=5.dp),fontSize=14.sp,color=Muted)
+            Modifier.padding(start=5.dp),fontSize=13.sp,color=Muted)
     }
 }

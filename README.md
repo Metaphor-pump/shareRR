@@ -1,4 +1,4 @@
-# ShareRR · Android 0.8.32
+# ShareRR · Android 0.8.33
 
 [下载最新版 APK](https://github.com/Metaphor-pump/shareRR/releases/latest) · [Android 构建记录](https://github.com/Metaphor-pump/shareRR/actions/workflows/android.yml) · [构建和发布说明](docs/21-release.md)
 
