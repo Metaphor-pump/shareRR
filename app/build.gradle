@@ -9,8 +9,8 @@ android {
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         minSdk 28
         targetSdk 37
-        versionCode 42
-        versionName '0.8.28'
+        versionCode 46
+        versionName '0.8.32'
     }
     buildTypes {
         release {

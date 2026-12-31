@@ -48,7 +48,10 @@ class DetailDeviceTest {
     private val root = """{"id":81,"user":$author,"text":"根评内容","comments":[$child],"total_number":1}"""
     private val api = object : Weibo,DetailApi,ProfileApi,SearchApi {
         override suspend fun hot(account: Account)=listOf(
-            HotBoard(false,(1..12).map { HotWord("测试热词$it","1234",false,it) }),
+            HotBoard(false,(1..16).map {
+                val label=if(it==10) "测试热词10这是一条需要换行显示的较长热搜标题" else "测试热词$it"
+                HotWord(label,"1234",false,it)
+            }),
             HotBoard(true,listOf(HotWord("新上榜","10",false,1)))
         )
         override suspend fun suggest(account: Account,term: String)=SearchHints(listOf(term+"联想"))
@@ -2327,6 +2330,78 @@ class DetailDeviceTest {
         }
     }
 
+    @Test fun delayedSearchStartsAtTopAndPaginationKeepsPosition() {
+        val store=LocalStore(inst.targetContext,"test-$profile")
+        store.saveAccounts(listOf(account),account.uid)
+        val reader=object:Weibo by api,SearchApi by api {
+            override fun close() {}
+            override suspend fun results(account:Account,request:SearchRequest):SearchPage {
+                delay(650)
+                val first=request.cursor.page==1
+                val range=if(request.term=="短列表") 1..1 else if(first) 1..20 else 21..30
+                return SearchPage(range.map { FoundPost(post.copy(id=(8000+it).toString(),
+                    html="${request.term}结果第${it}条")) },if(first) SearchCursor(2) else null)
+            }
+        }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var search:SearchModel
+                scenario.onActivity { activity ->
+                    val model=HomeModel(activity.application,reader,store,api,api)
+                    model.search("初次")
+                    search=model.current as SearchModel
+                    activity.setContent { ReaderTheme(model.settings) { ShareApp(model) } }
+                }
+                fun checkFirst(term:String) {
+                    bounds("${term}结果第1条")
+                    scenario.onActivity {
+                        assertEquals(0,search.current.list.firstVisibleItemIndex)
+                        assertEquals(0,search.current.list.firstVisibleItemScrollOffset)
+                    }
+                }
+                checkFirst("初次")
+                val field=bounds("初次",exact=true)
+                val selected=bounds("综合",exact=true)
+                val inactive=bounds("实时",exact=true)
+                val shot=automation.takeScreenshot()
+                try {
+                    val density=inst.targetContext.resources.displayMetrics.density
+                    fun dp(value:Int)=(value*density).toInt()
+                    val toolbar=0xff212121.toInt()
+                    val highlight=0xfffafafa.toInt()
+                    assertEquals(toolbar,shot.getPixel(dp(3),field.centerY()))
+                    assertEquals(0xff181818.toInt(),shot.getPixel(shot.width/2,field.centerY()))
+                    // No shadow between the bottom of the field and the tabs.
+                    assertEquals(toolbar,shot.getPixel(shot.width/2,field.centerY()+dp(25)))
+                    val indicatorY=selected.centerY()+dp(23)
+                    assertEquals(highlight,shot.getPixel(dp(3),indicatorY))
+                    assertEquals(highlight,shot.getPixel(dp(69),indicatorY))
+                    assertEquals(toolbar,shot.getPixel(inactive.centerX(),indicatorY))
+                    fun containsColor(box:Rect,color:Int)=(box.top until box.bottom).any { y ->
+                        (box.left until box.right).any { x -> shot.getPixel(x,y)==color }
+                    }
+                    assertTrue(containsColor(selected,highlight))
+                    assertTrue(containsColor(inactive,0xff777777.toInt()))
+                } finally { shot.recycle() }
+                scenario.onActivity { search.current.list.requestScrollToItem(5,24) }
+                bounds("初次结果第6条")
+                scenario.onActivity { search.load(true) }
+                val deadline=SystemClock.uptimeMillis()+5000
+                while(search.current.loading && SystemClock.uptimeMillis()<deadline) SystemClock.sleep(30)
+                bounds("初次结果第6条")
+                scenario.onActivity {
+                    assertEquals(30,search.current.rows.size)
+                    assertEquals(5,search.current.list.firstVisibleItemIndex)
+                    assertEquals(24,search.current.list.firstVisibleItemScrollOffset)
+                    search.submit("再次")
+                }
+                checkFirst("再次")
+                scenario.onActivity { search.submit("短列表") }
+                checkFirst("短列表")
+            }
+        } finally { store.discard(account);store.saveAccounts(emptyList(),"") }
+    }
+
     @Test fun searchHistoryRankingResultsAndFilters() {
         val store=LocalStore(inst.targetContext,"test-$profile")
         store.saveAccounts(listOf(account),account.uid)
@@ -2350,6 +2425,18 @@ class DetailDeviceTest {
                 tap("删除第 2 条搜索记录")
                 assertEquals(listOf("最近的词","较早的词"),saved.history())
                 tap("实时热搜")
+                bounds("热搜榜",exact=true)
+                bounds("测试热词1",exact=true)
+                scenario.onActivity {
+                    val info=(model.current as SearchModel).hotLists.first().layoutInfo
+                    val available=info.viewportEndOffset-info.viewportStartOffset
+                    val density=inst.targetContext.resources.displayMetrics.density
+                    val expected=minOf(12,(available/(48*density)).toInt())
+                    val visible=info.visibleItemsInfo.count { row ->
+                        row.offset>=info.viewportStartOffset && row.offset+row.size<=info.viewportEndOffset
+                    }
+                    assertTrue("热搜榜完整显示 $visible 行，预期至少 $expected 行",visible>=expected)
+                }
                 tap("上升热点")
                 tap("新上榜")
                 bounds("第一条综合结果")

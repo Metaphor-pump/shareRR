@@ -11,6 +11,21 @@ class TimelineTest {
         "retweeted_status":{"idstr":"55","text":"转发","page_info":{"type":"video"}}}""")
     private fun page(vararg ids: Int) = Page.parse(JSONObject("""{"ok":1,"data":{"statuses":[${ids.joinToString { """{"id":$it}""" }}]}}"""))
 
+    @Test fun arrivalKeepsVisiblePostAndBoundsTravelAcrossDetachedPages() {
+        val old=page(*(1..140).toList().toIntArray()).posts
+        val fresh=page(*(201..230).toList().toIntArray()).posts
+        val joined=fresh.take(1)+old
+        val near=feedArrival(old,4,joined,4)
+        assertSame(joined,near.rows)
+        assertEquals(5,near.start)
+        for (updated in listOf(joined,fresh)) {
+            val far=feedArrival(old,120,updated,4)
+            assertEquals(updated.take(8),far.rows.take(far.start))
+            assertEquals(old.subList(120,124),far.rows.drop(far.start).take(4))
+            assertEquals(far.rows.distinctBy(Post::id),far.rows)
+        }
+    }
+
     @Test fun requiresConfirmedIdentity() {
         assertEquals("98", JSONObject("""{"data":{"login":true,"uid":98}}""").userId())
         assertEquals(RemoteIssue.Kind.EXPIRED,assertThrows(RemoteIssue::class.java) {

@@ -31,27 +31,29 @@ import kotlinx.coroutines.launch
     val scope=rememberCoroutineScope()
     val list=m.current
     var editing by remember(list) { mutableStateOf(false) }
-    val highlight=if(LocalPalette.current.night) Accent else BarText
+    val night=LocalPalette.current.night
+    val selectedColor=if(night) Color(0xfffafafa) else BarText
+    val inactiveColor=if(night) Color(0xff777777) else BarText.copy(.64f)
     LaunchedEffect(pager.settledPage) {
         val index=pager.settledPage
         m.select(channels[index])
         tabs.animateScrollToItem((index-2).coerceAtLeast(0))
     }
-    Row(Modifier.fillMaxWidth().height(44.dp).background(Toolbar),verticalAlignment=Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(48.dp).background(Toolbar),verticalAlignment=Alignment.CenterVertically) {
         LazyRow(state=tabs,modifier=Modifier.weight(1f).fillMaxHeight()) {
             itemsIndexed(channels,key={_,s->s.name}) { i,kind ->
                 val active=pager.currentPage==i
-                Box(Modifier.fillMaxHeight().widthIn(min=65.dp).clickable {
+                Box(Modifier.fillMaxHeight().width(72.dp).clickable {
                     if(pager.settledPage==i) list.list.requestScrollToItem(0)
                     else scope.launch { pager.animateScrollToPage(i) }
                 },contentAlignment=Alignment.Center) {
-                    Text(kind.label,color=if(active) BarText else BarText.copy(.64f),fontSize=15.sp)
-                    if(active) Box(Modifier.align(Alignment.BottomCenter).height(2.dp).width(44.dp).background(highlight))
+                    Text(kind.label,color=if(active) selectedColor else inactiveColor,fontSize=14.sp)
+                    if(active) Box(Modifier.align(Alignment.BottomCenter).height(2.dp).fillMaxWidth().background(selectedColor))
                 }
             }
         }
         if(m.selected!=SearchKind.TOPICS) IconButton(onClick={editing=true},modifier=Modifier.size(44.dp)) {
-            Icon(Icons.Default.Tune,"筛选结果",tint=if(list.filter==SearchFilter()) BarText else highlight)
+            Icon(Icons.Default.Tune,"筛选结果",tint=if(list.filter==SearchFilter()) BarText else if(night) Accent else BarText)
         }
     }
     HorizontalPager(pager,Modifier.fillMaxSize(),verticalAlignment=Alignment.Top) { index ->
@@ -150,7 +152,7 @@ import kotlinx.coroutines.launch
         if(topic.image.isNotBlank()) AsyncImage(topic.image,null,Modifier.size(64.dp)
             .clip(RoundedCornerShape(3.dp)),contentScale=ContentScale.Crop)
         Column(Modifier.weight(1f).padding(start=10.dp)) {
-            Text(topic.title,fontSize=16.sp,color=Aqua,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text(topic.title,fontSize=15.sp,color=Aqua,maxLines=1,overflow=TextOverflow.Ellipsis)
             for(value in listOf(topic.detail,topic.summary)) if(value.isNotBlank())
                 Text(plain(value),fontSize=13.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
         }

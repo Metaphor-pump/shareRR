@@ -23,10 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -112,12 +112,18 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
             keyboard?.hide()
         }
     }
-    val night=LocalPalette.current.night
+    val palette=LocalPalette.current
+    val fieldColor=when {
+        !palette.night || palette.black -> CardBg
+        palette.blue -> androidx.compose.ui.graphics.lerp(Toolbar,Color.Black,.27f)
+        else -> Color(0xff181818)
+    }
+    val hintColor=if(palette.night) Color(0xff888888) else Muted
     Box(Modifier.fillMaxWidth().height(56.dp).background(Toolbar).padding(start=8.dp,end=8.dp,top=4.dp,bottom=8.dp)) {
-        Row(Modifier.fillMaxSize().shadow(1.dp,RoundedCornerShape(2.dp))
-            .background(if(night) Color.Black.copy(.26f) else CardBg),verticalAlignment=Alignment.CenterVertically) {
+        Row(Modifier.fillMaxSize().clip(RoundedCornerShape(2.dp))
+            .background(fieldColor),verticalAlignment=Alignment.CenterVertically) {
             IconButton(onClick=back,modifier=Modifier.size(44.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack,"返回",Modifier.size(22.dp),tint=Muted)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack,"返回",Modifier.size(22.dp),tint=hintColor)
             }
             if(active) {
                 BasicTextField(field,{ next ->
@@ -126,23 +132,23 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
                         if(next.text!=m.input) m.type(next.text)
                     }
                 },Modifier.weight(1f).focusRequester(focus).onFocusChanged { focused=it.isFocused },singleLine=true,
-                    textStyle=TextStyle(color=Strong,fontSize=16.sp),cursorBrush=SolidColor(Aqua),
+                    textStyle=TextStyle(color=Strong,fontSize=15.sp),cursorBrush=SolidColor(Aqua),
                     keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
                     keyboardActions=KeyboardActions(onSearch={send()}),
                     decorationBox={inner->
                         Box(Modifier.height(44.dp).fillMaxWidth(),contentAlignment=Alignment.CenterStart) {
-                            if(field.text.isEmpty()) Text("搜索用户和微博",fontSize=16.sp,color=Muted)
+                            if(field.text.isEmpty()) Text("搜索用户和微博",fontSize=15.sp,color=hintColor)
                             inner()
                         }
                     })
             } else Box(Modifier.weight(1f).fillMaxHeight().clickable { m.edit() },contentAlignment=Alignment.CenterStart) {
-                Text(m.keyword,fontSize=16.sp,color=Strong,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(m.keyword,fontSize=15.sp,color=Strong,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
             if(m.input.isNotEmpty()) IconButton(onClick={
                 if(!active) m.edit()
                 m.type("")
                 if(active) { focus.requestFocus();keyboard?.show() }
-            },modifier=Modifier.size(39.dp)) { Icon(Icons.Default.Close,"清空输入",Modifier.size(20.dp),tint=Muted) }
+            },modifier=Modifier.size(39.dp)) { Icon(Icons.Default.Close,"清空输入",Modifier.size(20.dp),tint=hintColor) }
             if(active && m.input.isNotBlank()) IconButton(onClick=::send,modifier=Modifier.size(42.dp)) {
                 Icon(Icons.Default.Search,"提交搜索",tint=Aqua)
             }
@@ -182,7 +188,7 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
                     Box(Modifier.size(56.dp),contentAlignment=Alignment.Center) {
                         Icon(Icons.Default.History,null,Modifier.size(23.dp),tint=Muted)
                     }
-                    Text(word,Modifier.weight(1f),fontSize=16.sp,color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(word,Modifier.weight(1f),fontSize=15.sp,color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
                     IconButton(onClick={m.remove(word)},modifier=Modifier.size(56.dp)) {
                         Icon(Icons.Default.Close,"删除第 ${index+1} 条搜索记录",Modifier.size(22.dp),tint=Strong)
                     }
@@ -192,7 +198,7 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
                 val expand=history.size>2 && !m.expanded
                 Box(Modifier.fillMaxWidth().height(46.dp).clickable { if(expand) m.expanded=true else clear=true },
                     contentAlignment=Alignment.Center) {
-                    Text(if(expand) "展开全部搜索历史" else "清除全部搜索历史",fontSize=16.sp,color=Ink)
+                    Text(if(expand) "展开全部搜索历史" else "清除全部搜索历史",fontSize=14.sp,color=Ink)
                 }
             }
             if(!prefs[Option.HIDE_HOT_SEARCH]) {
@@ -200,8 +206,8 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
                     if(history.isNotEmpty()) HorizontalDivider(color=Tile,thickness=8.dp)
                     Row(Modifier.fillMaxWidth().height(52.dp).clickable { keyboard?.hide();m.showRanking() }
                         .padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Text("热门搜索",Modifier.weight(1f),color=Ink,fontSize=16.sp)
-                        Text("实时热搜",color=Muted,fontSize=14.sp)
+                        Text("热门搜索",Modifier.weight(1f),color=Ink,fontSize=15.sp)
+                        Text("实时热搜",color=Muted,fontSize=13.sp)
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,tint=Muted,modifier=Modifier.size(19.dp))
                     }
                     if(m.hotLoading && words.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Accent)
@@ -213,7 +219,7 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
                             Row(Modifier.weight(1f).height(47.dp).clickable { m.submit(word.word) }
                                 .padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically) {
                                 RankNumber(word)
-                                Text(word.word,Modifier.weight(1f),fontSize=15.sp,color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                Text(word.word,Modifier.weight(1f),fontSize=14.sp,color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
                             }
                         }
                         if(row.size==1) Spacer(Modifier.weight(1f))
@@ -235,7 +241,7 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
                     Box(Modifier.width(51.dp),contentAlignment=Alignment.Center) {
                         Icon(if(hint in matching) Icons.Default.History else Icons.Default.Search,null,Modifier.size(20.dp),tint=Muted)
                     }
-                    Text(hint,Modifier.weight(1f),fontSize=15.sp,color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(hint,Modifier.weight(1f),fontSize=14.sp,color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
                     IconButton(onClick={m.type(hint)}) { Icon(Icons.Default.NorthWest,"填入搜索框",tint=Muted,modifier=Modifier.size(17.dp)) }
                 }
             }
@@ -252,8 +258,8 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
     Row(Modifier.fillMaxWidth().height(54.dp).clickable(onClick=click).padding(horizontal=16.dp),
         verticalAlignment=Alignment.CenterVertically) {
         Icon(if(title=="搜索用户") Icons.Default.PersonOutline else Icons.Default.Search,null,Modifier.size(22.dp),tint=Aqua)
-        Text(title,Modifier.padding(horizontal=12.dp),fontSize=16.sp,color=Ink)
-        Text("“$term”",color=Aqua,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+        Text(title,Modifier.padding(horizontal=12.dp),fontSize=14.sp,color=Ink)
+        Text("“$term”",color=Aqua,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
     }
 }
 @Composable private fun RankNumber(word: HotWord) {
@@ -264,7 +270,7 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
             2->Color(0xfff08347)
             3->Color(0xffe7a332)
             else->Muted
-        },fontSize=15.sp,fontWeight=androidx.compose.ui.text.font.FontWeight.Medium)
+        },fontSize=13.sp,fontWeight=androidx.compose.ui.text.font.FontWeight.Medium)
     }
 }
 @Composable private fun CenterText(value: String) {
@@ -288,7 +294,7 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
         if(boards.size>1) Row(Modifier.fillMaxWidth().height(44.dp).background(Toolbar)) {
             boards.forEachIndexed { i,b ->
                 Box(Modifier.weight(1f).fillMaxHeight().clickable { m.ranking=i },contentAlignment=Alignment.Center) {
-                    Text(if(b.rising) "上升热点" else "热搜榜",fontSize=15.sp,
+                    Text(if(b.rising) "上升热点" else "热搜榜",fontSize=14.sp,
                         color=if(m.ranking==i) BarText else BarText.copy(.65f))
                     if(m.ranking==i) Box(Modifier.align(Alignment.BottomCenter).width(68.dp).height(2.dp)
                         .background(if(LocalPalette.current.night) Accent else BarText))
@@ -297,17 +303,25 @@ internal val LocalSearchHighlight=compositionLocalOf { "" }
         }
         if(m.hotError!=null) HotFailure(home,m)
         PullToRefreshBox(m.hotLoading,{m.refreshHot()},Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxSize(),state=m.hotLists[m.ranking]) {
-                val rows=board?.words.orEmpty()
-                if(rows.isEmpty() && !m.hotLoading && m.hotError==null) item { CenterText("暂无匹配的热搜") }
-                items(rows,key={it.word}) { word ->
-                    Row(Modifier.fillMaxWidth().background(CardBg).heightIn(min=56.dp).clickable { m.submit(word.word) }
-                        .padding(horizontal=16.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                        RankNumber(word)
-                        Text(word.word,Modifier.weight(1f),fontSize=16.sp,lineHeight=23.sp,color=Ink)
-                        Text(word.heat,Modifier.padding(start=10.dp),color=Muted,fontSize=13.sp)
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                // Divide in whole pixels so the twelfth divider stays inside the viewport.
+                val rowHeight=with(LocalDensity.current) {
+                    (constraints.maxHeight / 12).toDp().coerceIn(48.dp,54.dp)
+                }
+                LazyColumn(Modifier.fillMaxSize(),state=m.hotLists[m.ranking]) {
+                    val rows=board?.words.orEmpty()
+                    if(rows.isEmpty() && !m.hotLoading && m.hotError==null) item { CenterText("暂无匹配的热搜") }
+                    items(rows,key={it.word}) { word ->
+                        Box(Modifier.fillMaxWidth().background(CardBg).clickable { m.submit(word.word) }) {
+                            Row(Modifier.fillMaxWidth().heightIn(min=rowHeight).padding(horizontal=16.dp,vertical=2.dp),
+                                verticalAlignment=Alignment.CenterVertically) {
+                                RankNumber(word)
+                                Text(word.word,Modifier.weight(1f),fontSize=14.sp,lineHeight=19.sp,color=Ink)
+                                Text(word.heat,Modifier.padding(start=10.dp),color=Muted,fontSize=12.sp)
+                            }
+                            HorizontalDivider(Modifier.align(Alignment.BottomStart).padding(start=45.dp),color=Tile)
+                        }
                     }
-                    HorizontalDivider(Modifier.padding(start=45.dp),color=Tile)
                 }
             }
         }

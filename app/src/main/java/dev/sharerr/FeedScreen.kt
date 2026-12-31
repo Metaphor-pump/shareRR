@@ -45,6 +45,21 @@ import kotlin.math.roundToInt
 
 private val feedRefreshThreshold=56.dp
 
+internal class FeedArrival(val rows:List<Post>,val start:Int)
+
+internal fun feedArrival(old:List<Post>,first:Int,updated:List<Post>,visible:Int):FeedArrival {
+    val id=old.getOrNull(first)?.id ?: return FeedArrival(updated,0)
+    val index=updated.indexOfFirst { it.id==id }
+    val limit=maxOf(8,visible+1)
+    if (index in 0..limit) return FeedArrival(updated,index)
+
+    // Bound the animated distance even when the new page replaces the entire range.
+    // Only the real merged timeline is saved. Keep the outgoing viewport until we land.
+    val head=updated.take(limit)
+    val tail=old.subList(first,minOf(old.size,first+visible+1))
+    return FeedArrival((head+tail).distinctBy(Post::id),head.size)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FeedContent(m: HomeModel,a: Account,images:FeedImages?) {
     var menu by remember { mutableStateOf(Menu.NONE) }
@@ -56,7 +71,10 @@ private val feedRefreshThreshold=56.dp
     val group = m.group
     val prefs=LocalPrefs.current
     val visibility=LocalVisibility.current
-    val posts = remember(m.timeline,group,visibility) { m.timeline.posts.filter { group.accepts(it) && !visibility.hide(it) } }
+    fun visiblePosts(timeline:Timeline)=timeline.posts.filter { group.accepts(it) && !visibility.hide(it) }
+    var arrival by remember(a.uid,group,visibility) { mutableStateOf<FeedArrival?>(null) }
+    val updated=remember(m.timeline,group,visibility) { visiblePosts(m.timeline) }
+    val posts=arrival?.rows ?: updated
     val barText=BarText
     val inset=if (prefs[Option.CARDS]) 12.dp else 0.dp
     var photo by remember { mutableStateOf<Preview?>(null) }
@@ -77,7 +95,18 @@ private val feedRefreshThreshold=56.dp
         pendingPage?.let { m.timeline.unseen(it).count { row -> group.accepts(row) && !visibility.hide(row) } } ?: 0
     }
     fun anchor() = Anchor(posts.getOrNull(list.firstVisibleItemIndex)?.id.orEmpty(),list.firstVisibleItemScrollOffset)
-    LaunchedEffect(list,posts,images) {
+    LaunchedEffect(list,arrival) {
+        val current=arrival ?: return@LaunchedEffect
+        try {
+            // Let LazyColumn measure the new keys at the outgoing pixel offset first.
+            withFrameNanos { }
+            list.animateScrollToItem(0)
+        } finally {
+            if (arrival===current) arrival=null
+        }
+    }
+    LaunchedEffect(list,posts,images,arrival) {
+        if (arrival!=null) return@LaunchedEffect
         if (images==null && m.firstFeed.presented && posts.isNotEmpty()) {
             snapshotFlow { list.isScrollInProgress to anchor() }.collect { (busy,pos) ->
                 if (!busy) m.rememberPosition(a.uid,group,pos)
@@ -93,7 +122,8 @@ private val feedRefreshThreshold=56.dp
         }
     }
     LaunchedEffect(m.loading) { if (!m.loading) refreshing = false }
-    LaunchedEffect(list,images,prefs[Option.PRELOAD]) {
+    LaunchedEffect(list,images,prefs[Option.PRELOAD],arrival) {
+        if (arrival!=null) return@LaunchedEffect
         if (images==null && m.firstFeed.presented && prefs[Option.PRELOAD]) {
             // Restoring an anchor near the footer must not immediately fetch another page.
             snapshotFlow {
@@ -129,7 +159,7 @@ private val feedRefreshThreshold=56.dp
     val hideOnScroll=prefs[Option.HIDE_NAV]
     val threshold=with(LocalDensity.current) { 10.dp.toPx() }
     val barScroll=remember(list,onFeed,hideOnScroll,threshold) { FeedBarScroll(threshold) }
-    val hideBars=hideOnScroll && onFeed && menu==Menu.NONE && barScroll.hidden && list.canScrollBackward
+    val hideBars=arrival==null && hideOnScroll && onFeed && menu==Menu.NONE && barScroll.hidden && list.canScrollBackward
     val slide=animateFloatAsState(if(hideBars) 1f else 0f,tween(300),label="时间线上下栏")
     val first=homePages(tabs).first()
     HomeDrawer(enabled=LocalForeground.current && menu==Menu.NONE && photo==null,
@@ -241,12 +271,23 @@ private val feedRefreshThreshold=56.dp
                                         }
                                     }
                                 }
-                                if(checking && !m.loading && menu==Menu.NONE && count>0 && pendingPage!=null) {
-                                    Button(modifier=Modifier.align(Alignment.TopCenter).padding(top=8.dp),onClick={
-                                        if(m.newPage!==pendingPage || m.loading) return@Button
-                                        m.acceptFeed(m.timeline.merge(pendingPage,false))
-                                        list.requestScrollToItem(0)
-                                    }) { Text("有 ${count} 条新微博") }
+                                androidx.compose.animation.AnimatedContent(
+                                    targetState=count.takeIf { checking && !m.loading && menu==Menu.NONE && it>0 && pendingPage!=null },
+                                    modifier=Modifier.align(Alignment.TopCenter).padding(top=8.dp),
+                                    contentAlignment=Alignment.TopCenter,
+                                    transitionSpec={ (fadeIn(tween(150)) togetherWith
+                                        (fadeOut(tween(120))+slideOutVertically(tween(120)) { -it/2 })).using(null) },
+                                    label="新微博提示"
+                                ) { label ->
+                                    if(label!=null) Button(onClick={
+                                        if(pendingPage==null || m.newPage!==pendingPage || m.loading) return@Button
+                                        val next=m.timeline.merge(pendingPage,false)
+                                        val transition=feedArrival(posts,list.firstVisibleItemIndex,visiblePosts(next),
+                                            list.layoutInfo.visibleItemsInfo.size)
+                                        arrival=transition
+                                        m.acceptFeed(next)
+                                        list.requestScrollToItem(transition.start,list.firstVisibleItemScrollOffset)
+                                    }) { Text("有 ${label} 条新微博") }
                                 }
                             }
                         }

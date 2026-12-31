@@ -66,6 +66,8 @@ class SearchList(val kind: SearchKind) {
         val updated=(previous+page.rows).distinctBy { it.key }
         next=if(older && (page.next==next || updated.size==previous.size)) null else page.next
         rows=updated
+        // The loading footer starts at index zero. Do not follow its key below the new results.
+        if(!older) list.requestScrollToItem(0)
         loaded=true
     }
     internal fun remove(id:String) { rows=rows.filterNot { it is FoundPost && it.post.id==id } }
